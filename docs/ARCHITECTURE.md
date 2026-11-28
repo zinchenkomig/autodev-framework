@@ -128,7 +128,7 @@
      Any other follow-up landing starts the count over.
    - unchecked (stage is down, a login it doesn't have) or the session fails → `failed`: the owner is
      notified that nobody looked
-   While `checking`, the main task isn't in «Ждут меня». A change that lands while other follow-ups of
+   While `checking`, the main task isn't in «Ждут вас» (it stands in «В работе»). A change that lands while other follow-ups of
    the task are still open is held (`metadata.acceptance_held`): the check starts when the last of them
    lands — or fails or is cancelled, so the owner always hears about what did land.
 7. **Release**: `POST /api/projects/{id}/release`.
@@ -148,7 +148,7 @@
   check over, but a step whose text was ticked before is shown as «Проверено в прошлой версии»
   (`plan_earlier`): visible, but it doesn't count toward «проверено» until ticked again, since the
   new code may have broken it.
-- **Rebuild the test plan** («Пересобрать» on the plan, `POST /api/tasks/{id}/plan/refresh`,
+- **Rebuild the test plan** («Ещё» → «Пересобрать план проверки» on the task page, `POST /api/tasks/{id}/plan/refresh`,
   `autodev task refresh-plan <n>…`): main tasks on stage or released. The plan normally grows as
   follow-ups land; a rebuild is for when it didn't (tasks from before one-plan-per-task, bugs or
   changes in that mechanism). The `planner` loop clones the stage branch of every repo the task and
@@ -165,7 +165,7 @@ on stage, and structured findings, each with evidence. A finding without evidenc
 the project already has, is dropped; a run files at most `MAX_FINDINGS`.
 
 It shapes the product towards the owner's idea of it (`Project.idea`: «Идея продукта» in the project's
-settings; for a project started from scratch, what the owner wrote in «Что строим»). Every agent gets the
+settings; a project started from scratch is created with it). Every agent gets the
 idea in its prompt; the scout measures the product against it. A finding's kind (`scout.KINDS`) says what
 it is: `bug`, `ux`, `feature` (the idea needs it and the product doesn't do it yet — never a new direction),
 `simplify` (the product is better without it), `tests`, `debt` (code a person can't easily read or change).
@@ -192,10 +192,11 @@ it is: `bug`, `ux`, `feature` (the idea needs it and the product doesn't do it y
 
 A chat is a conversation with an agent about a *subject* (`autodev/chats.py`).
 
-- **A task**: «Спросить» on the task page lists its chats, a chat per question («Новый вопрос»; ❔ next
-  to a test-plan step starts one quoting the step).
-- **A project**: for thinking something through before there is a task. «Обсудить» in the new-task
-  sheet starts a chat with what the owner typed there (empty: the list of earlier ones), «Обсудить» on
+- **A task**: «Чат» on the task page lists its chats, a chat per question («Новый чат»; ❔ next
+  to a test-plan step starts one quoting the step). A chat with a proposal the owner hasn't answered
+  is listed in «Ждут вас» on the home screen.
+- **A project**: for thinking something through before there is a task. «Сначала обсудить» in the new-task
+  sheet starts a chat with what the owner typed there (empty: the list of earlier ones), «Чат» on
   the project page lists them. The agent explains how things work now and recommends an approach;
   when the owner settles on one it proposes `new_task`, whose description carries what was decided.
 
@@ -220,6 +221,33 @@ task's follow-ups, the project's tasks, and every approved or rejected proposal)
   and adds an event message the agent sees next turn.
 - To chat about something else, add a `Subject` with its `topic()` and
   actions to `SUBJECTS`; the API, the chat slots and the dashboard's `<ChatSheet>` work as they are.
+
+## Dashboard
+
+`dashboard/` is a phone-first Next.js app: three tabs (tasks, chats, projects), «＋ Задача» on every
+screen and the settings behind the header's gear. Every screen polls the API (`lib/hooks.ts`); the shell
+(`components/Shell.tsx`) holds what they share — the projects, the project the lists are narrowed to,
+the new-task sheet.
+
+- **One reading of a status** (`lib/standing.ts`): whose move a task is — the owner's, the agents',
+  nobody's — and what to call it. Cards, the task header and the home lists all take it from there, so
+  a task is named the same everywhere.
+- **Home** (`app/page.tsx`, `lib/feed.ts`): three lists by whose move it is — «Ждут вас», «В работе»,
+  «Готово» — with follow-ups stacked into their main task's card (`lib/stack.ts`). «Ждут вас» also holds
+  the projects whose stage is checked and can go to prod and the chats where the agent proposed
+  something (`GET /api/chats/?pending=true`); its size is the number on the nav. A scout's proposal is
+  decided right in the list. Cancelled tasks and rejected proposals fold away under «Готово».
+- **Task page** (`app/tasks/[id]/page.tsx`, `components/task/`): what the owner came for goes first —
+  the agent's steps while it works or after it failed, the PM's verdict and the test plan once the
+  change landed, the request before anyone started; a line under the status says what happens next.
+  The row of buttons holds the step the task waits for; the rarer ones (its PRs, the PM switch, a plan
+  rebuild, deletion) are under «Ещё». While a change waits for the owner's check, the two verdicts —
+  «Проверено» and «Доработать» — stay at the bottom of the screen (`components/task/Verdict.tsx`), and
+  so does taking «Проверено» back.
+- **Project page** (`app/projects/[id]/page.tsx`): its tasks (the home screen narrowed to it) and the
+  pause, the release (quiet until everything on stage is checked), the scout with its mode switch, past
+  releases. What a project is set up with —
+  the form and its secrets — is a page of its own (`…/settings`).
 
 ## Subscription limits
 

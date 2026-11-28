@@ -15,7 +15,7 @@ export function Button({ variant = 'secondary', size = 'md', className, ...props
       {...props}
       className={cx(
         'inline-flex items-center justify-center gap-1.5 rounded-xl font-medium transition active:scale-[0.98] disabled:pointer-events-none disabled:opacity-50',
-        size === 'sm' ? 'h-8 px-3 text-sm' : 'h-11 px-4 text-[15px]',
+        size === 'sm' ? 'h-9 px-3 text-sm' : 'h-11 px-4 text-[15px]',
         variant === 'primary' && 'bg-accent text-accent-fg hover:opacity-90',
         variant === 'secondary' && 'border border-line bg-surface hover:bg-surface-2',
         variant === 'ghost' && 'hover:bg-surface-2',
@@ -31,8 +31,8 @@ const TONES: Record<string, string> = {
   info: 'bg-info/15 text-info',
   warn: 'bg-warn/15 text-warn',
   ok: 'bg-ok/15 text-ok',
-  done: 'bg-accent/15 text-accent',
   bad: 'bg-bad/15 text-bad',
+  act: 'bg-accent text-accent-fg', // the owner's move
 }
 
 export function Badge({ tone = 'neutral', children, className }: { tone?: string; children: React.ReactNode; className?: string }) {
@@ -46,6 +46,33 @@ export function Badge({ tone = 'neutral', children, className }: { tone?: string
 export function Card({ children, className }: { children: React.ReactNode; className?: string }) {
   return <div className={cx('rounded-2xl border border-line bg-surface', className)}>{children}</div>
 }
+
+/** A button that opens a short list of the rarer actions and links; items take `menuItemClass`. */
+export function Menu({ label, children }: { label: React.ReactNode; children: React.ReactNode }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div className="relative">
+      <Button size="sm" onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open}>
+        {label}
+      </Button>
+      {open && (
+        <>
+          <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
+          <div
+            role="menu"
+            onClick={() => setOpen(false)}
+            className="fixed inset-x-4 z-40 mt-1 rounded-xl border border-line bg-surface p-1 shadow-xl sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:w-80"
+          >
+            {children}
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
+export const menuItemClass =
+  'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2.5 text-left text-sm hover:bg-surface-2 disabled:pointer-events-none disabled:opacity-50'
 
 /** Bottom sheet on phones, centered dialog on wider screens. */
 export function Sheet({

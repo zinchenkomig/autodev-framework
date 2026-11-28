@@ -274,6 +274,8 @@ export const api = {
     post<Project>('/api/projects/', newRepo ? { ...p, new_repo: newRepo } : p),
   updateProject: (id: string, p: Omit<ProjectInput, 'id'>) =>
     request<Project>(`/api/projects/${id}`, { method: 'PUT', body: JSON.stringify(p) }),
+  /** Changes some fields: the API takes a project whole, so the rest is read right before, not taken from a screen. */
+  patchProject: async (id: string, patch: Partial<ProjectInput>) => api.updateProject(id, { ...(await api.project(id)), ...patch }),
   deleteProject: (id: string) => request<void>(`/api/projects/${id}`, { method: 'DELETE' }),
   release: (id: string) => post<Release>(`/api/projects/${id}/release`),
   runScout: (id: string) => post<Project>(`/api/projects/${id}/scout`),
@@ -290,8 +292,10 @@ export const api = {
 
   tasks: (projectId?: string) =>
     request<Task[]>(`/api/tasks/?limit=500${projectId ? `&project_id=${encodeURIComponent(projectId)}` : ''}`),
-  tasksIn: (statuses: TaskStatus[]) =>
-    request<Task[]>(`/api/tasks/?limit=500${statuses.map((s) => `&status=${s}`).join('')}`),
+  tasksIn: (statuses: TaskStatus[], projectId?: string, limit = 500) =>
+    request<Task[]>(
+      `/api/tasks/?limit=${limit}${statuses.map((s) => `&status=${s}`).join('')}${projectId ? `&project_id=${encodeURIComponent(projectId)}` : ''}`,
+    ),
   task: (id: string) => request<Task>(`/api/tasks/${id}`),
   children: (id: string) => request<Task[]>(`/api/tasks/?parent_id=${encodeURIComponent(id)}`),
   createTask: (t: { title: string; description: string; project_id: string; priority: Priority; pm?: boolean; model?: string | null; effort?: string | null }) =>
@@ -319,6 +323,12 @@ export const api = {
     request<Chat[]>(`/api/chats/?limit=100${projectId ? `&project_id=${encodeURIComponent(projectId)}` : ''}`),
   createChat: (subject: ChatSubject, subjectId: string, text: string, quote?: string | null) =>
     post<Chat>('/api/chats/', { subject, subject_id: subjectId, text, quote: quote ?? null }),
+  /** Chats where the agent proposed something and the owner hasn't answered. */
+  pendingChats: async (projectId?: string) =>
+    // The filter is the API's; an API from before it returns every chat, hence the second look.
+    (await request<Chat[]>(`/api/chats/?pending=true${projectId ? `&project_id=${encodeURIComponent(projectId)}` : ''}`)).filter(
+      (c) => c.pending > 0,
+    ),
   chat: (id: string) => request<Chat>(`/api/chats/${id}`),
   deleteChat: (id: string) => request<void>(`/api/chats/${id}`, { method: 'DELETE' }),
   sendChat: (id: string, text: string, quote?: string | null) =>

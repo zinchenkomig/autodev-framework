@@ -8,6 +8,10 @@ const nextConfig: NextConfig = {
   output: 'standalone',
   // FastAPI collection routes end with '/'; don't let Next redirect them away.
   skipTrailingSlashRedirect: true,
+  // «Ждут меня» became the top of the home screen; old bookmarks still land somewhere.
+  async redirects() {
+    return [{ source: '/inbox', destination: '/', permanent: false }]
+  },
   async rewrites() {
     if (!apiProxy) return []
     return [

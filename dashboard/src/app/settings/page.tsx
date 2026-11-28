@@ -2,7 +2,7 @@
 
 import { LogOut, Pause, Play, Send } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { Button, Card, ErrorNote, Field, inputClass } from '@/components/ui'
+import { Badge, Button, Card, ErrorNote, Field, inputClass } from '@/components/ui'
 import { api, type TelegramSettings } from '@/lib/api'
 import { ago } from '@/lib/format'
 import { usePoll } from '@/lib/hooks'
@@ -34,14 +34,14 @@ function WorkerCard() {
       {s && (
         <>
           <div className="text-sm text-muted">
-            Воркер {s.worker_online ? 'на связи' : 'не отвечает'}
-            {s.worker_last_seen && ` · пульс ${ago(s.worker_last_seen)}`}
+            {s.worker_online ? 'На связи' : 'Не на связи'}
+            {s.worker_last_seen && ` · последний сигнал ${ago(s.worker_last_seen)}`}
           </div>
           <div className="space-y-1">
             {s.slots.map((slot) => (
               <div key={slot.id} className="flex items-center gap-2 text-sm">
                 <span className={`h-2 w-2 rounded-full ${slot.status === 'working' ? 'bg-ok' : 'bg-surface-2 ring-1 ring-line'}`} />
-                <span className="font-mono text-xs text-muted">{slot.id}</span>
+                <span className="shrink-0 text-muted">Агент {slot.id.split('-').pop()}</span>
                 <span className="truncate">{slot.task_title ? `#${slot.task_ticket} ${slot.task_title}` : 'свободен'}</span>
               </div>
             ))}
@@ -59,15 +59,15 @@ function WorkerCard() {
           >
             {s.developers_enabled ? (
               <>
-                <Pause size={16} /> Приостановить новые задачи
+                <Pause size={16} /> Поставить на паузу
               </>
             ) : (
               <>
-                <Play size={16} /> Возобновить работу
+                <Play size={16} /> Возобновить
               </>
             )}
           </Button>
-          <p className="text-xs text-muted">Пауза не прерывает текущие задачи — только не даёт брать новые.</p>
+          <p className="text-xs text-muted">На паузе агенты не берут новые задачи; начатые доделают.</p>
         </>
       )}
       <ErrorNote error={error ?? status.error} />
@@ -77,11 +77,18 @@ function WorkerCard() {
 
 function TelegramCard() {
   const [form, setForm] = useState<TelegramSettings | null>(null)
+  const [connected, setConnected] = useState(false) // a bot and a chat are saved
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null)
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
-    api.telegram().then(setForm, (e) => setNote({ ok: false, text: e.message }))
+    api.telegram().then(
+      (saved) => {
+        setForm(saved)
+        setConnected(!!saved.bot_token && !!saved.owner_chat_id)
+      },
+      (e) => setNote({ ok: false, text: e.message }),
+    )
   }, [])
 
   async function run(fn: () => Promise<string>) {
@@ -101,6 +108,7 @@ function TelegramCard() {
     <Card className="space-y-4 p-4">
       <div className="flex items-center gap-2 font-semibold">
         <Send size={16} /> Telegram
+        <Badge tone={connected ? 'ok' : 'neutral'}>{connected ? 'подключён' : 'не подключён'}</Badge>
       </div>
       <p className="text-sm text-muted">
         Бот присылает «на stage», ошибки и релизы, а обычное сообщение боту создаёт задачу.
@@ -143,6 +151,7 @@ function TelegramCard() {
             run(async () => {
               await api.saveTelegram(form)
               const hook = await api.setWebhook()
+              setConnected(!!form.bot_token && !!form.owner_chat_id)
               return `Сохранено, вебхук: ${hook.webhook_url}`
             })
           }
