@@ -2,14 +2,21 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+/** The last answer under each `keep` key, for the life of the tab. */
+const kept = new Map<string, unknown>()
+
 /**
  * Fetch on mount and every `intervalMs` while the tab is visible. A response
  * that arrives after `deps` changed is dropped, so a slow request made with old
  * parameters (e.g. before the stored project filter was read) can't overwrite
  * fresh data.
+ *
+ * With `keep`, a screen the owner comes back to starts from what it showed last
+ * time instead of from nothing: a long list is there at once, at the same height,
+ * so going back lands where they left it.
  */
-export function usePoll<T>(fetcher: () => Promise<T>, intervalMs: number, deps: unknown[] = []) {
-  const [data, setData] = useState<T | null>(null)
+export function usePoll<T>(fetcher: () => Promise<T>, intervalMs: number, deps: unknown[] = [], keep?: string) {
+  const [data, setData] = useState<T | null>(() => (keep ? ((kept.get(keep) as T | undefined) ?? null) : null))
   const [error, setError] = useState<Error | null>(null)
   const fetcherRef = useRef(fetcher)
   fetcherRef.current = fetcher
@@ -20,12 +27,13 @@ export function usePoll<T>(fetcher: () => Promise<T>, intervalMs: number, deps: 
     try {
       const next = await fetcherRef.current()
       if (gen !== generation.current) return
+      if (keep) kept.set(keep, next)
       setData(next)
       setError(null)
     } catch (e) {
       if (gen === generation.current) setError(e as Error)
     }
-  }, [])
+  }, [keep])
 
   useEffect(() => {
     generation.current += 1

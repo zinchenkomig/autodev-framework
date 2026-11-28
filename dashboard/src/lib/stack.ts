@@ -29,8 +29,3 @@ export function stack(tasks: Task[]): Stack[] {
   }
   return [...stacks.values()]
 }
-
-/** The status the stack shows on the board. */
-export function stackStatus(s: Stack): TaskStatus {
-  return (s.active ?? s.task).status
-}

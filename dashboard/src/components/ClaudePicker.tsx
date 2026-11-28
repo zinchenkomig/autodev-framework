@@ -17,7 +17,7 @@ export function ClaudePicker({
   inherit: { model: string; effort: string }
 }) {
   return (
-    <div className="grid grid-cols-2 gap-4">
+    <div className="grid gap-4 sm:grid-cols-2">
       <Field label="Модель">
         <Select value={model} options={MODELS} inherit={inherit.model} onChange={(v) => onChange({ model: v, effort })} />
       </Field>

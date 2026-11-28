@@ -4,14 +4,15 @@ import { Loader2, Send } from 'lucide-react'
 import { useState } from 'react'
 import { ChatRow, ChatSheet, PROJECT_CHAT_HINT } from '@/components/Chat'
 import { ProjectChips } from '@/components/ProjectChips'
+import { useShell } from '@/components/Shell'
 import { Button, Card, Empty, ErrorNote, inputClass } from '@/components/ui'
 import { api, type ChatSubject } from '@/lib/api'
 import { enabledFirst } from '@/lib/format'
-import { ALL_PROJECTS, usePoll, useProjectFilter } from '@/lib/hooks'
+import { ALL_PROJECTS, usePoll } from '@/lib/hooks'
 
 type Opened = { subject: ChatSubject; subjectId: string; id: string }
 
-/** Every conversation with the agent, whatever it is about, and a new one about any project. */
+/** Every chat with the agent, whatever it is about, and a new one about any project. */
 export default function ChatsPage() {
   const [opened, setOpened] = useState<Opened | null>(null)
   const [chosen, setChosen] = useState('')
@@ -19,16 +20,16 @@ export default function ChatsPage() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const projects = usePoll(api.projects, 30000)
-  const [filter, setFilter] = useProjectFilter('autodev.chats.project', projects.data)
+  const { projects, filter, setFilter } = useShell()
   const scope = filter === ALL_PROJECTS ? undefined : filter
   const chats = usePoll(() => api.allChats(scope), 10000, [scope])
 
-  const list = projects.data ?? []
+  const list = projects ?? []
   const names = new Map(list.map((p) => [p.id, p.name]))
   // Paused projects can still be discussed: nothing runs until a task is approved.
   const ordered = enabledFirst(list)
-  const projectId = scope ?? (ordered.some((p) => p.id === chosen) ? chosen : (ordered[0]?.id ?? ''))
+  // No guess among several projects: the agent would read the wrong code.
+  const projectId = scope ?? (ordered.some((p) => p.id === chosen) ? chosen : ordered.length === 1 ? ordered[0].id : '')
   const asked = (chats.data ?? []).filter((c) => c.question)
 
   async function start(e: React.FormEvent) {
@@ -61,8 +62,8 @@ export default function ChatsPage() {
             rows={3}
             value={text}
             onChange={(e) => setText(e.target.value)}
-            placeholder="Как устроено… Как лучше сделать…"
-            aria-label="Новый разговор"
+            placeholder="Спросите, как что-то устроено, или обсудите идею…"
+            aria-label="Новый чат"
             className={inputClass}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) start(e)
@@ -76,6 +77,9 @@ export default function ChatsPage() {
                 aria-label="Проект"
                 className={`${inputClass} min-w-0 flex-1`}
               >
+                <option value="" disabled>
+                  О каком проекте
+                </option>
                 {ordered.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
@@ -84,7 +88,7 @@ export default function ChatsPage() {
               </select>
             )}
             <Button type="submit" variant="primary" disabled={busy || !text.trim() || !projectId} className="ml-auto shrink-0">
-              {busy ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} />} Спросить
+              {busy ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} />} Начать чат
             </Button>
           </div>
           <ErrorNote error={error} />
@@ -93,7 +97,7 @@ export default function ChatsPage() {
 
       <ErrorNote error={chats.error} />
       {chats.data === null && !chats.error && <Loader2 className="mx-auto mt-10 animate-spin text-muted" />}
-      {chats.data && asked.length === 0 && <Empty>Разговоров пока не было</Empty>}
+      {chats.data && asked.length === 0 && <Empty>Чатов пока не было</Empty>}
       <ul className="space-y-2">
         {asked.map((c) => (
           <li key={c.id}>
@@ -114,14 +118,11 @@ export default function ChatsPage() {
             setOpened(null)
             chats.refresh()
           }}
-          onBack={() => {
-            setOpened(null)
-            chats.refresh()
-          }}
+          alone
           subject={opened.subject}
           subjectId={opened.subjectId}
           openChat={opened.id}
-          title="Разговор"
+          title="Чат"
           hint={PROJECT_CHAT_HINT}
           onChange={chats.refresh}
         />

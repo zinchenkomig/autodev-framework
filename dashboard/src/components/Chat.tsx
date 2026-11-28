@@ -12,7 +12,7 @@ import { ago, cx, time } from '@/lib/format'
 export const PROJECT_CHAT_HINT =
   'Спросите, как что-то устроено сейчас, или посоветуйтесь, как лучше сделать. Агент читает код проекта и знает, что уже в работе. Когда договоритесь — предложит задачу, а создаст только после вашего «да».'
 
-/** The list of chats, or one chat (`id` null: a new question, created when it is sent). */
+/** The list of chats, or one chat (`id` null: a new one, created when its first message is sent). */
 type View = { kind: 'list' } | { kind: 'chat'; id: string | null }
 
 /**
@@ -30,7 +30,7 @@ export function ChatSheet({
   hint,
   quote,
   openChat,
-  onBack,
+  alone,
   onChange,
 }: {
   open: boolean
@@ -41,8 +41,8 @@ export function ChatSheet({
   hint: string
   quote?: string | null
   openChat?: string | null
-  /** Where the back arrow leads, instead of the subject's list of chats. */
-  onBack?: () => void
+  /** Opened on `openChat` from a list of the page's own: no way back to the subject's chats, only closing. */
+  alone?: boolean
   /** Something changed outside the chat: a proposal was applied, a chat created or deleted. */
   onChange?: () => void
 }) {
@@ -132,7 +132,7 @@ export function ChatSheet({
     setView(next)
   }
 
-  const back = () => (onBack ? onBack() : show({ kind: 'list' }))
+  const back = () => (alone ? onClose() : show({ kind: 'list' }))
 
   async function run(fn: () => Promise<Chat | void>) {
     setError(null)
@@ -166,35 +166,35 @@ export function ChatSheet({
 
   if (!open) return null
   const listing = view.kind === 'list'
-  const heading = listing ? title : chat?.question ? 'Вопрос' : 'Новый вопрос'
+  const heading = listing ? title : chat?.question ? 'Чат' : 'Новый чат'
   // On <body>: above the bottom tab bar whatever stacking context the page creates.
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center" role="dialog" aria-modal="true" aria-label={title}>
       <div className="absolute inset-0 bg-black/40" onClick={onClose} />
       <div className="relative flex h-[90dvh] w-full flex-col rounded-t-3xl border border-line bg-surface shadow-2xl sm:h-[80dvh] sm:max-w-lg sm:rounded-3xl">
         <div className="flex items-center gap-1 border-b border-line px-2 py-3">
-          {!listing && (
-            <button onClick={back} className="rounded-full p-2 hover:bg-surface-2" aria-label="Все вопросы">
+          {!listing && !alone && (
+            <button onClick={back} className="rounded-full p-2 hover:bg-surface-2" aria-label="Все чаты">
               <ArrowLeft size={18} />
             </button>
           )}
-          <div className={cx('min-w-0 flex-1', listing && 'pl-2')}>
+          <div className={cx('min-w-0 flex-1', (listing || alone) && 'pl-2')}>
             <h2 className="truncate text-base font-semibold">{heading}</h2>
             <p className="truncate text-xs text-muted">{listing ? (chats?.[0]?.title ?? '') : (chat?.title ?? title)}</p>
           </div>
           {chat && !busy && (
             <button
               onClick={() =>
-                confirm('Удалить этот вопрос вместе с ответами?') &&
+                confirm('Удалить этот чат?') &&
                 run(async () => {
                   await api.deleteChat(chat.id)
                   onChange?.()
                   back()
                 })
               }
-              className="rounded-full p-2 text-muted hover:bg-surface-2 hover:text-fg"
-              aria-label="Удалить вопрос"
-              title="Удалить вопрос"
+              className="mr-2 rounded-full p-2 text-muted hover:bg-surface-2 hover:text-fg"
+              aria-label="Удалить чат"
+              title="Удалить чат"
             >
               <Trash2 size={16} />
             </button>
@@ -250,7 +250,7 @@ export function ChatSheet({
           )}
           {listing ? (
             <Button variant="primary" className="w-full" onClick={() => show({ kind: 'chat', id: null })}>
-              <Plus size={16} /> Новый вопрос
+              <Plus size={16} /> Новый чат
             </Button>
           ) : (
             <form
@@ -276,7 +276,7 @@ export function ChatSheet({
                     send()
                   }
                 }}
-                placeholder={busy ? 'Дописать…' : chatId ? 'Уточнить…' : 'Вопрос…'}
+                placeholder={busy ? 'Дописать…' : chatId ? 'Уточнить…' : 'Вопрос или идея…'}
                 className="max-h-40 min-h-11 flex-1 resize-none rounded-2xl border border-line bg-bg px-3 py-2.5 text-[15px] outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/20"
               />
               <button
@@ -317,7 +317,7 @@ export function ProjectChatSheet({
       subject="project"
       subjectId={projectId}
       openChat={openChat}
-      title="Обсуждения проекта"
+      title="Чаты проекта"
       hint={PROJECT_CHAT_HINT}
       onChange={onChange}
     />
@@ -331,7 +331,7 @@ function ChatList({ chats, onOpen, onNew }: { chats: Chat[] | null; onOpen: (id:
   if (asked.length === 0) {
     return (
       <button onClick={onNew} className="w-full px-2 py-6 text-center text-sm text-muted">
-        Вопросов пока не было
+        Чатов пока не было — начните первый
       </button>
     )
   }
@@ -389,10 +389,10 @@ function ChatOutcome({ chat: c }: { chat: Chat }) {
   return (
     <>
       {c.pending > 0 && <Badge tone="warn">ждёт решения</Badge>}
+      {/* What it came to, not the button that was pressed. */}
       {applied.map((o, i) => (
         <Badge key={i} tone="ok">
-          {o.label.toLowerCase()}
-          {o.ticket_number ? ` → #${o.ticket_number}` : ''}
+          {o.ticket_number ? `задача #${o.ticket_number}` : 'принято'}
         </Badge>
       ))}
       {c.pending === 0 && applied.length === 0 && c.outcome.length > 0 && <Badge>отклонено</Badge>}

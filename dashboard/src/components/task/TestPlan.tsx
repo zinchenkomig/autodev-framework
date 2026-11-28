@@ -1,10 +1,13 @@
-import { Check, CircleHelp, Loader2, RotateCw } from 'lucide-react'
+import { Check, CircleHelp, Loader2 } from 'lucide-react'
 import { Inline } from '@/components/Markdown'
 import { Button, Card } from '@/components/ui'
 import type { Task } from '@/lib/api'
 import { cx } from '@/lib/format'
 
-/** The owner's manual check on stage: steps to tick, a question about any of them, a rebuild. */
+/**
+ * The owner's manual check on stage: steps to tick and a question about any of them.
+ * The last tick marks the task checked; so does «Проверено» under the page (see Verdict), without the ticks.
+ */
 export function TestPlan({
   task,
   interactive,
@@ -17,39 +20,41 @@ export function TestPlan({
   interactive: boolean
   busy: boolean
   onToggle: (step: number, done: boolean) => void
-  onRefresh?: () => void
+  onRefresh: () => void
   onAsk: (step: number) => void
 }) {
   const checked = new Set(task.plan_checked)
   const earlier = new Set(task.plan_earlier)
-  const next = interactive ? task.test_plan.findIndex((_, i) => !checked.has(i)) : -1
+  const verified = !!task.verified_at
+  // The step to take now; none once the owner has called it checked.
+  const next = interactive && !verified ? task.test_plan.findIndex((_, i) => !checked.has(i)) : -1
   const empty = task.test_plan.length === 0
   return (
     <Card className="p-2">
-      <div className="flex items-center justify-between gap-2 px-2 pb-1 pt-2">
-        <div className="min-w-0">
-          <div className="text-sm font-semibold">Как проверить на stage</div>
-          {interactive && !empty && (
-            <div className={cx('text-xs', checked.size === task.test_plan.length ? 'text-ok' : 'text-muted')}>
-              проверено {checked.size} из {task.test_plan.length}
-              {earlier.size > 0 && ` · ${earlier.size} в прошлой версии`}
-            </div>
-          )}
-        </div>
-        {onRefresh && (
-          <Button size="sm" variant="ghost" className="shrink-0" disabled={busy || task.plan_refreshing} onClick={onRefresh}>
-            {task.plan_refreshing ? <Loader2 size={14} className="animate-spin" /> : <RotateCw size={14} />}
-            {task.plan_refreshing ? 'Пересобираю…' : 'Пересобрать'}
-          </Button>
+      <div className="px-2 pb-1 pt-2">
+        <div className="text-sm font-semibold">Как проверить на stage</div>
+        {interactive && !empty && !verified && (
+          <div className="text-xs text-muted">
+            проверено {checked.size} из {task.test_plan.length}
+            {earlier.size > 0 && ` · ${earlier.size} в прошлой версии`}
+          </div>
         )}
       </div>
       {task.plan_refreshing && (
-        <p className="px-2 pb-1 text-xs text-muted">
+        <p className="flex items-center gap-2 px-2 pb-1 text-xs text-muted">
+          <Loader2 size={12} className="shrink-0 animate-spin" />
           Агент собирает план заново по задаче, её доработкам и коду на stage — ход видно в «Шагах агента».
         </p>
       )}
       {empty && !task.plan_refreshing && (
-        <p className="px-2 pb-2 text-sm text-muted">Плана нет. Нажмите «Пересобрать», чтобы агент его написал.</p>
+        <div className="flex flex-wrap items-center gap-2 px-2 pb-2 text-sm text-muted">
+          Плана нет.
+          {interactive && (
+            <Button size="sm" disabled={busy} onClick={onRefresh}>
+              Собрать план
+            </Button>
+          )}
+        </div>
       )}
       <ol>
         {task.test_plan.map((step, i) => {
@@ -81,12 +86,7 @@ export function TestPlan({
                   {done || before ? <Check size={14} strokeWidth={3} /> : i + 1}
                 </span>
                 <span className="min-w-0">
-                  <span
-                    className={cx(
-                      'break-words',
-                      done ? 'line-clamp-1 text-sm text-muted line-through' : 'block whitespace-pre-wrap text-[15px] leading-relaxed',
-                    )}
-                  >
+                  <span className={cx('block whitespace-pre-wrap break-words text-[15px] leading-relaxed', done && 'text-muted')}>
                     <Inline text={step} />
                   </span>
                   {before && <span className="mt-0.5 block text-xs text-ok">Проверено в прошлой версии — проверьте снова</span>}

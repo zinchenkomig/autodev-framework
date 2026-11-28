@@ -8,26 +8,29 @@ import type { FeedbackKind } from '@/lib/format'
 const NOTE: Record<FeedbackKind, string> = {
   follow_up: 'Изменение уже в stage — создам новую задачу-доработку, связанную с этой.',
   same_pr: 'Агент продолжит в той же сессии и обновит этот же PR.',
-  description: 'Допишем к задаче: агент учтёт, когда возьмёт её в работу.',
+  description: 'Допишу к задаче: агент учтёт, когда возьмёт её в работу.',
 }
 
-export const feedbackTitle = (kind: FeedbackKind | null) => (kind === 'follow_up' ? 'Доработать' : 'Правки')
+export const feedbackTitle = (kind: FeedbackKind | null) => (kind === 'description' ? 'Дополнить' : 'Доработать')
 
 export function FeedbackSheet({
   open,
   onClose,
   kind,
+  initial = '',
   onSubmit,
   busy,
 }: {
   open: boolean
   onClose: () => void
+  /** What the text starts from. */
+  initial?: string
   /** Null: the task stopped taking feedback while the sheet was open. */
   kind: FeedbackKind | null
   onSubmit: (text: string) => void
   busy: boolean
 }) {
-  const [text, setText] = useState('')
+  const [text, setText] = useState(initial)
   return (
     <Sheet open={open} onClose={onClose} title={feedbackTitle(kind)}>
       <form
@@ -44,7 +47,7 @@ export function FeedbackSheet({
           value={text}
           onChange={(e) => setText(e.target.value)}
           className={inputClass}
-          placeholder="Сделай кнопку заметнее и добавь подтверждение удаления"
+          placeholder={kind === 'description' ? 'И пусть поиск работает без учёта регистра' : 'Сделай кнопку заметнее и добавь подтверждение удаления'}
         />
         <Button type="submit" variant="primary" className="w-full" disabled={busy || !text.trim()}>
           Отправить

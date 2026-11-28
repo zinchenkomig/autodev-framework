@@ -160,9 +160,13 @@ async def list_chats(
     subject: str | None = Query(default=None),
     subject_id: str | None = Query(default=None),
     project_id: str | None = Query(default=None),
+    pending: bool = Query(default=False, description="Only chats with a proposal waiting for the owner"),
     limit: int = Query(default=50, ge=1, le=500),
 ) -> list[ChatResponse]:
     stmt = select(Chat).order_by(Chat.updated_at.desc()).limit(limit)
+    if pending:
+        waiting = select(ChatMessage.chat_id).where(ChatMessage.proposals.contains([{"state": chats.PENDING}]))
+        stmt = stmt.where(Chat.id.in_(waiting))
     if subject:
         stmt = stmt.where(Chat.subject == subject)
     if subject_id:

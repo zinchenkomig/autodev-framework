@@ -1,27 +1,48 @@
 'use client'
 
-import { ArrowLeft, CheckCircle2, Clock, ExternalLink, Globe, Loader2, MessageCircleQuestion, Rocket, Telescope, XCircle } from 'lucide-react'
+import {
+  ArrowLeft,
+  CheckCircle2,
+  ChevronRight,
+  Clock,
+  ExternalLink,
+  Globe,
+  ListTodo,
+  Loader2,
+  MessageCircleQuestion,
+  Pause,
+  Play,
+  Plus,
+  Rocket,
+  Settings,
+  XCircle,
+} from 'lucide-react'
 import Link from 'next/link'
-import { useParams, useRouter } from 'next/navigation'
+import { useParams } from 'next/navigation'
 import { useState } from 'react'
 import { ProjectChatSheet } from '@/components/Chat'
-import { ProjectForm } from '@/components/ProjectForm'
-import { SecretsCard } from '@/components/SecretsCard'
+import { ScoutCard } from '@/components/ScoutCard'
+import { useShell } from '@/components/Shell'
 import { TaskCard } from '@/components/TaskCard'
-import { Badge, Button, Card, Empty, ErrorNote } from '@/components/ui'
-import { api, type Project, type Release } from '@/lib/api'
-import { ago, dateTime, plural } from '@/lib/format'
+import { Badge, Button, Card, ErrorNote } from '@/components/ui'
+import { api, type Release } from '@/lib/api'
+import { buildFeed, onStage } from '@/lib/feed'
+import { dateTime, plural } from '@/lib/format'
 import { usePoll } from '@/lib/hooks'
-import { stack } from '@/lib/stack'
 
+/** How many past releases show before «Показать все». */
+const RELEASES_SHOWN = 3
+
+/** A project: its tasks and whether agents take them, the release, the scout, past releases. */
 export default function ProjectPage() {
   const { id } = useParams<{ id: string }>()
-  const router = useRouter()
+  const { setFilter, newTask, refresh: refreshShell } = useShell()
   const project = usePoll(() => api.project(id), 15000, [id])
   const releases = usePoll(() => api.releases(id), 8000, [id])
   const tasks = usePoll(() => api.tasks(id), 10000, [id])
-  const [editing, setEditing] = useState(false)
+  const chats = usePoll(() => api.pendingChats(id), 30000, [id])
   const [discussing, setDiscussing] = useState(false)
+  const [allReleases, setAllReleases] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -29,10 +50,25 @@ export default function ProjectPage() {
   if (project.error && !p) return <ErrorNote error={project.error} />
   if (!p) return <Loader2 className="mx-auto mt-16 animate-spin text-muted" />
 
-  // Follow-ups go out with their main task and are checked in it.
-  const onStage = stack((tasks.data ?? []).filter((t) => t.status === 'on_stage'))
+  const landed = onStage(tasks.data ?? [])
   const pending = releases.data?.find((r) => r.status === 'pending')
-  const unchecked = onStage.filter((s) => !s.task.verified_at).length
+  const past = (releases.data ?? []).filter((r) => r.id !== pending?.id)
+  const unchecked = landed.filter((s) => !s.task.verified_at).length
+  // The same count as on the home screen narrowed to this project.
+  const feed = buildFeed(tasks.data ?? [], [p], releases.data ?? [], chats.data ?? [])
+
+  async function setEnabled(enabled: boolean) {
+    setBusy(true)
+    setError(null)
+    try {
+      await api.patchProject(id, { enabled })
+      await Promise.all([project.refresh(), refreshShell()])
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
 
   async function release() {
     const warning = unchecked ? `\n\nНе проверено на stage: ${unchecked}.` : ''
@@ -55,22 +91,61 @@ export default function ProjectPage() {
         <ArrowLeft size={16} /> Проекты
       </Link>
 
-      <div className="flex flex-wrap items-start gap-3">
-        <div className="min-w-0 flex-1">
-          <h1 className="text-xl font-semibold">{p.name}</h1>
-          <div className="text-sm text-muted">{p.repos.map((r) => r.name).join(', ')}</div>
+      <div className="space-y-3">
+        <h1 className="text-xl font-semibold">{p.name}</h1>
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" variant="primary" onClick={newTask}>
+            <Plus size={15} /> Задача
+          </Button>
+          {p.stage_url && (
+            <a href={p.stage_url} target="_blank" rel="noreferrer">
+              <Button size="sm">
+                <Globe size={15} /> Открыть stage
+              </Button>
+            </a>
+          )}
+          <Button size="sm" onClick={() => setDiscussing(true)}>
+            <MessageCircleQuestion size={15} /> Чат
+          </Button>
         </div>
-        <Button size="sm" onClick={() => setDiscussing(true)}>
-          <MessageCircleQuestion size={15} /> Обсудить
-        </Button>
-        {p.stage_url && (
-          <a href={p.stage_url} target="_blank" rel="noreferrer">
-            <Button size="sm">
-              <Globe size={15} /> Stage
-            </Button>
-          </a>
-        )}
       </div>
+
+      <Card className="divide-y divide-line">
+        {/* The project's tasks are the home screen narrowed to it. */}
+        <Link href="/" onClick={() => setFilter(p.id)} className="flex items-center gap-3 rounded-t-2xl p-4 hover:bg-surface-2">
+          <ListTodo size={18} className="shrink-0 text-accent" />
+          <div className="min-w-0 flex-1">
+            <div className="font-semibold">Задачи</div>
+            <div className="text-sm text-muted">
+              ждут вас {feed.waiting} · в работе {feed.agents.length} · готово {feed.done.length}
+            </div>
+          </div>
+          <ChevronRight size={18} className="shrink-0 text-muted" />
+        </Link>
+        <div className="flex items-center gap-3 p-4">
+          <div className="min-w-0 flex-1 text-sm">
+            {p.enabled ? (
+              'Агенты берут задачи проекта'
+            ) : (
+              <>
+                <Badge tone="warn">на паузе</Badge> Агенты не берут задачи проекта: они ждут.
+              </>
+            )}
+          </div>
+          <Button size="sm" variant={p.enabled ? 'secondary' : 'primary'} disabled={busy} onClick={() => setEnabled(!p.enabled)}>
+            {p.enabled ? <Pause size={15} /> : <Play size={15} />}
+            {p.enabled ? 'Пауза' : 'Возобновить'}
+          </Button>
+        </div>
+        <Link href={`/projects/${p.id}/settings`} className="flex items-center gap-3 rounded-b-2xl p-4 hover:bg-surface-2">
+          <Settings size={18} className="shrink-0 text-muted" />
+          <div className="min-w-0 flex-1">
+            <div className="font-semibold">Настройки</div>
+            <div className="truncate text-sm text-muted">идея и принципы продукта, агенты, репозиторий</div>
+          </div>
+          <ChevronRight size={18} className="shrink-0 text-muted" />
+        </Link>
+      </Card>
 
       <Card className="space-y-3 p-4">
         <div className="flex items-center gap-2">
@@ -82,11 +157,16 @@ export default function ProjectPage() {
         ) : (
           <>
             <p className="text-sm text-muted">
-              {onStage.length
-                ? `На stage ${onStage.length} ${plural(onStage.length, ['невыпущенная задача', 'невыпущенные задачи', 'невыпущенных задач'])}. Открою PR ${p.base_branch} → ${p.prod_branch} и смержу их, когда пройдут проверки.`
+              {landed.length
+                ? `На stage ${landed.length} ${plural(landed.length, ['невыпущенная задача', 'невыпущенные задачи', 'невыпущенных задач'])}. Открою PR ${p.base_branch} → ${p.prod_branch} и смержу их, когда пройдут проверки.`
                 : `Новых задач на stage нет. Релиз всё равно можно сделать, если в ${p.base_branch} есть изменения.`}
             </p>
-            <Button variant="primary" onClick={release} disabled={busy}>
+            {unchecked > 0 && (
+              <p className="text-sm text-warn">
+                Вы ещё не проверили {unchecked} из {landed.length} — они ниже.
+              </p>
+            )}
+            <Button variant={landed.length && !unchecked ? 'primary' : 'secondary'} onClick={release} disabled={busy}>
               <Rocket size={16} /> {busy ? 'Открываю PR…' : 'Выкатить в прод'}
             </Button>
           </>
@@ -94,13 +174,10 @@ export default function ProjectPage() {
         <ErrorNote error={error} />
       </Card>
 
-      {onStage.length > 0 && (
+      {landed.length > 0 && (
         <section className="space-y-2">
-          <h2 className="text-sm font-semibold text-muted">
-            Попадут в релиз
-            {unchecked > 0 && <span className="font-normal text-warn"> · не проверено {unchecked}</span>}
-          </h2>
-          {onStage.map((s) => (
+          <h2 className="px-1 text-sm font-semibold text-muted">Попадут в релиз</h2>
+          {landed.map((s) => (
             <TaskCard key={s.task.id} task={s.task} followUps={s.followUps} />
           ))}
         </section>
@@ -108,111 +185,24 @@ export default function ProjectPage() {
 
       <ScoutCard project={p} onChange={project.refresh} />
 
-      <SecretsCard projectId={p.id} />
-
-      <section className="space-y-2">
-        <h2 className="text-sm font-semibold text-muted">История релизов</h2>
-        {releases.data?.length === 0 && <Empty>Релизов ещё не было</Empty>}
-        {releases.data
-          ?.filter((r) => r.id !== pending?.id)
-          .map((r) => (
+      {past.length > 0 && (
+        <section className="space-y-2">
+          <h2 className="px-1 text-sm font-semibold text-muted">История релизов</h2>
+          {past.slice(0, allReleases ? undefined : RELEASES_SHOWN).map((r) => (
             <Card key={r.id} className="p-3">
               <ReleaseRow release={r} />
             </Card>
           ))}
-      </section>
-
-      <section className="space-y-3">
-        <button className="text-sm font-semibold text-accent" onClick={() => setEditing((v) => !v)}>
-          {editing ? 'Скрыть настройки' : 'Настройки проекта'}
-        </button>
-        {editing && (
-          <Card className="p-4">
-            <ProjectForm
-              initial={p}
-              isNew={false}
-              onSubmit={async (next) => {
-                const { id: _id, ...rest } = next
-                void _id
-                await api.updateProject(p.id, rest)
-                await project.refresh()
-                setEditing(false)
-              }}
-            />
-            <div className="mt-6 border-t border-line pt-4">
-              <Button
-                variant="danger"
-                size="sm"
-                onClick={async () => {
-                  if (!confirm('Удалить проект? Возможно только если в нём нет задач.')) return
-                  try {
-                    await api.deleteProject(p.id)
-                    router.push('/projects')
-                  } catch (e) {
-                    setError((e as Error).message)
-                  }
-                }}
-              >
-                Удалить проект
-              </Button>
-            </div>
-          </Card>
-        )}
-      </section>
+          {!allReleases && past.length > RELEASES_SHOWN && (
+            <button onClick={() => setAllReleases(true)} className="w-full py-1 text-sm font-medium text-accent hover:opacity-80">
+              Показать все · {past.length}
+            </button>
+          )}
+        </section>
+      )}
 
       <ProjectChatSheet open={discussing} onClose={() => setDiscussing(false)} projectId={p.id} onChange={tasks.refresh} />
     </div>
-  )
-}
-
-const SCOUT_MODE = { off: 'выключен', propose: 'предлагает задачи', auto: 'сразу отправляет в работу' }
-
-function ScoutCard({ project, onChange }: { project: Project; onChange: () => Promise<unknown> }) {
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const run = project.scout_run
-  const working = run?.state === 'requested' || run?.state === 'running'
-  const full = (project.stage_load ?? 0) >= project.stage_limit
-
-  async function start() {
-    setBusy(true)
-    setError(null)
-    try {
-      await api.runScout(project.id)
-      await onChange()
-    } catch (e) {
-      setError((e as Error).message)
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return (
-    <Card className="space-y-3 p-4">
-      <div className="flex items-center gap-2">
-        <Telescope size={18} className="text-accent" />
-        <span className="font-semibold">Скаут</span>
-        <span className="min-w-0 truncate text-sm text-muted">{SCOUT_MODE[project.scout]}</span>
-      </div>
-      <p className="text-sm text-muted">
-        Занято {project.stage_load ?? 0} из {project.stage_limit}
-        {full && ': скаут ждёт релиза'}
-      </p>
-      {run && !working && (
-        <p className="text-sm">
-          <span className={run.state === 'failed' ? 'text-bad' : 'text-muted'}>
-            {run.state === 'failed' ? 'Не получилось' : `Нашёл ${run.found ?? 0}`} · {ago(run.at)}
-          </span>
-          {run.summary && <span className="block">{run.summary}</span>}
-          {run.collecting && <span className="block text-muted">Собирает пачку предложений, продолжит сам.</span>}
-        </p>
-      )}
-      <Button onClick={start} disabled={busy || working || full}>
-        {working ? <Loader2 size={16} className="animate-spin" /> : <Telescope size={16} />}
-        {working ? (run?.state === 'running' ? 'Ищет…' : 'Скоро начнёт…') : 'Найти, что улучшить'}
-      </Button>
-      <ErrorNote error={error} />
-    </Card>
   )
 }
 

@@ -477,6 +477,20 @@ async def test_all_chats_are_listed_together(client, project, session_factory) -
     assert (await client.get("/api/chats/", params={"project_id": "other"})).json() == []
 
 
+async def test_chats_waiting_for_a_decision(client, project, session_factory) -> None:
+    task = await add_task(session_factory)
+    asked = await open_chat(client, task)
+    decided = await open_chat(client, task)
+    waiting = await open_chat(client, task)
+    mid = await add_proposal(session_factory, decided["id"], {"action": "new_task", "title": "t", "description": "d"})
+    await client.post(f"/api/chats/{decided['id']}/messages/{mid}/proposals/0", json={"approve": False})
+    await add_proposal(session_factory, waiting["id"], {"action": "new_task", "title": "t", "description": "d"})
+
+    found = (await client.get("/api/chats/", params={"pending": True})).json()
+    assert [c["id"] for c in found] == [waiting["id"]] and found[0]["pending"] == 1
+    assert len((await client.get("/api/chats/")).json()) == 3 and asked["pending"] == 0
+
+
 async def test_deleting_a_project_deletes_its_chats(client, project) -> None:
     chat = await open_project_chat(client)
     assert (await client.delete("/api/projects/shop")).status_code == 204

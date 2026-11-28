@@ -1,13 +1,13 @@
 import type { Priority, Task, TaskStatus } from './api'
 
 export const STATUS: Record<TaskStatus, { label: string; tone: string }> = {
-  proposed: { label: 'Предложение', tone: 'info' },
+  proposed: { label: 'Предложение скаута', tone: 'info' },
   queued: { label: 'В очереди', tone: 'neutral' },
-  in_progress: { label: 'В работе', tone: 'info' },
+  in_progress: { label: 'Разработка', tone: 'info' },
   ci: { label: 'Проверка CI', tone: 'warn' },
-  deploying: { label: 'Выкатывается', tone: 'warn' },
+  deploying: { label: 'Выкатывается на stage', tone: 'warn' },
   on_stage: { label: 'На stage', tone: 'ok' },
-  released: { label: 'В проде', tone: 'done' },
+  released: { label: 'В проде', tone: 'ok' },
   failed: { label: 'Ошибка', tone: 'bad' },
   cancelled: { label: 'Отменена', tone: 'neutral' },
 }
@@ -28,12 +28,15 @@ export const SCOUT_KIND: Record<string, string> = {
   debt: 'Чистота кода',
 }
 
+/** Why a task is back in the queue. */
 export const FIX_KIND: Record<string, string> = {
-  ci: 'чиню CI',
-  conflict: 'решаю конфликт',
-  feedback: 'правки',
-  retry: 'повтор',
+  ci: 'чинит CI',
+  conflict: 'решает конфликт',
+  feedback: 'по вашим правкам',
+  retry: 'повторная попытка',
 }
+
+export const PRIORITIES: Priority[] = ['critical', 'high', 'normal', 'low']
 
 export function ago(iso: string | null | undefined): string {
   if (!iso) return ''

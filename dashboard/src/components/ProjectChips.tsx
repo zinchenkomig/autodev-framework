@@ -17,6 +17,7 @@ export function ProjectChips({
       {items.map((p) => (
         <button
           key={p.id}
+          type="button"
           onClick={() => onChange(p.id)}
           className={cx(
             'shrink-0 rounded-full border px-3 py-1.5 text-sm',
