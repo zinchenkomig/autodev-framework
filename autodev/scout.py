@@ -10,10 +10,13 @@ with evidence (:mod:`autodev.worker.scout`). What happens to them is the project
 - ``auto``: they go straight to the queue, then down the usual pipeline (PM, developer,
   stage). ``off`` runs only when asked (the dashboard's button), and proposes.
 
+The autopilot (:mod:`autodev.autopilot`) overrides the mode with ``auto`` while it is on.
+
 The brake is ``Project.stage_limit``: everything already on stage, on its way there or
 waiting for a decision counts (follow-ups too), and the scout never brings the project
-over the limit. Releasing to prod is the owner's, so an unattended project fills up to
-the limit and stops. The limit only holds the scout back, never the owner's own tasks.
+over the limit. Releasing to prod is the owner's unless the autopilot is on: without it an
+unattended project fills up to the limit and stops; with it the full batch goes to prod and
+the scout goes on. The limit only holds the scout back, never the owner's own tasks.
 
 The last run is kept in ``Project.scout_run``: {"state", "at", "found", "summary", ...}.
 """
@@ -57,11 +60,22 @@ def request(project: Project) -> None:
     project.scout_run = {"state": REQUESTED, "at": now()}
 
 
+def mode(project: Project) -> str:
+    """The autopilot sends findings straight to work, whatever the owner's mode."""
+    return AUTO if project.autopilot > 0 else project.scout
+
+
 def rejected(task: Task) -> str | None:
     """The owner's reason for rejecting the proposal ("" without one), None if not rejected."""
     if task.status != TaskStatus.CANCELLED:
         return None
     return ((task.metadata_ or {}).get(KEY) or {}).get("rejected")
+
+
+async def count(session: AsyncSession, project_id: str, statuses) -> int:
+    return await session.scalar(
+        select(func.count()).select_from(Task).where(Task.project_id == project_id, Task.status.in_(statuses))
+    )
 
 
 async def stage_load(session: AsyncSession, project_id: str) -> int:

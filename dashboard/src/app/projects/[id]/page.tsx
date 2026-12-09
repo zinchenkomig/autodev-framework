@@ -6,6 +6,7 @@ import {
   ChevronRight,
   Clock,
   ExternalLink,
+  Eye,
   Globe,
   ListTodo,
   Loader2,
@@ -20,20 +21,21 @@ import {
 import Link from 'next/link'
 import { useParams } from 'next/navigation'
 import { useState } from 'react'
+import { AutopilotCard } from '@/components/AutopilotCard'
 import { ProjectChatSheet } from '@/components/Chat'
 import { ScoutCard } from '@/components/ScoutCard'
 import { useShell } from '@/components/Shell'
 import { TaskCard } from '@/components/TaskCard'
 import { Badge, Button, Card, ErrorNote } from '@/components/ui'
-import { api, type Release } from '@/lib/api'
+import { api, type Project, type Release } from '@/lib/api'
 import { buildFeed, onStage } from '@/lib/feed'
 import { dateTime, plural } from '@/lib/format'
 import { usePoll } from '@/lib/hooks'
 
-/** How many past releases show before «Показать все». */
+/** How many versions show before «Показать все». */
 const RELEASES_SHOWN = 3
 
-/** A project: its tasks and whether agents take them, the release, the scout, past releases. */
+/** A project: its tasks and whether agents take them, the release, the scout and the autopilot, its versions. */
 export default function ProjectPage() {
   const { id } = useParams<{ id: string }>()
   const { setFilter, newTask, refresh: refreshShell } = useShell()
@@ -153,7 +155,7 @@ export default function ProjectPage() {
           <span className="font-semibold">Релиз в прод</span>
         </div>
         {pending ? (
-          <ReleaseRow release={pending} />
+          <ReleaseRow release={pending} project={p} onOpen={project.refresh} />
         ) : (
           <>
             <p className="text-sm text-muted">
@@ -184,13 +186,14 @@ export default function ProjectPage() {
       )}
 
       <ScoutCard project={p} onChange={project.refresh} />
+      <AutopilotCard project={p} releasing={!!pending} onChange={project.refresh} />
 
       {past.length > 0 && (
         <section className="space-y-2">
-          <h2 className="px-1 text-sm font-semibold text-muted">История релизов</h2>
+          <h2 className="px-1 text-sm font-semibold text-muted">Версии</h2>
           {past.slice(0, allReleases ? undefined : RELEASES_SHOWN).map((r) => (
             <Card key={r.id} className="p-3">
-              <ReleaseRow release={r} />
+              <ReleaseRow release={r} project={p} onOpen={project.refresh} />
             </Card>
           ))}
           {!allReleases && past.length > RELEASES_SHOWN && (
@@ -206,7 +209,10 @@ export default function ProjectPage() {
   )
 }
 
-function ReleaseRow({ release }: { release: Release }) {
+/** A release: on its way to prod, failed, or a version that can be opened side by side. */
+function ReleaseRow({ release, project, onOpen }: { release: Release; project: Project; onOpen: () => Promise<unknown> }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
   const icon =
     release.status === 'deployed' ? (
       <CheckCircle2 size={16} className="text-ok" />
@@ -215,6 +221,22 @@ function ReleaseRow({ release }: { release: Release }) {
     ) : (
       <Clock size={16} className="text-warn" />
     )
+  const open = project.preview?.version === release.version
+  const count = release.tasks.length
+
+  async function openVersion() {
+    setBusy(true)
+    setError(null)
+    try {
+      await api.openVersion(project.id, release.id)
+      await onOpen()
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-2">
@@ -223,6 +245,7 @@ function ReleaseRow({ release }: { release: Release }) {
         <Badge tone={release.status === 'deployed' ? 'ok' : release.status === 'failed' ? 'bad' : 'warn'}>
           {release.status === 'deployed' ? 'в проде' : release.status === 'failed' ? 'ошибка' : 'жду проверок'}
         </Badge>
+        {release.created_by === 'autopilot' && <Badge>автопилот</Badge>}
         <span className="ml-auto text-xs text-muted">{dateTime(release.production_deployed_at ?? release.created_at)}</span>
       </div>
       <div className="flex flex-wrap gap-2">
@@ -242,8 +265,36 @@ function ReleaseRow({ release }: { release: Release }) {
       </div>
       {release.error && <ErrorNote error={release.error} />}
       {release.release_notes && (
-        <pre className="whitespace-pre-wrap font-sans text-xs leading-relaxed text-muted">{release.release_notes}</pre>
+        <details className="text-xs text-muted">
+          <summary className="cursor-pointer py-1">
+            {count ? `${count} ${plural(count, ['задача', 'задачи', 'задач'])}` : 'Что вошло'}
+          </summary>
+          <pre className="whitespace-pre-wrap font-sans leading-relaxed">{release.release_notes}</pre>
+        </details>
       )}
+      {release.status === 'deployed' && project.preview_url && (
+        <div className="flex flex-wrap items-center gap-2">
+          {open ? (
+            <>
+              <Badge tone="ok">Открыта</Badge>
+              <a
+                href={project.preview_url}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex min-w-0 items-center gap-1 text-sm font-medium text-accent hover:opacity-80"
+              >
+                <Globe size={14} className="shrink-0" />
+                <span className="truncate">{project.preview_url.replace('https://', '')}</span>
+              </a>
+            </>
+          ) : (
+            <Button size="sm" onClick={openVersion} disabled={busy}>
+              {busy ? <Loader2 size={15} className="animate-spin" /> : <Eye size={15} />} Открыть
+            </Button>
+          )}
+        </div>
+      )}
+      <ErrorNote error={error} />
     </div>
   )
 }

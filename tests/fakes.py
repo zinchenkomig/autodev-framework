@@ -62,6 +62,12 @@ class FakeGitHub:
         self.prs[number].update(merged=True, state="closed", merge_commit_sha=f"merge{number}")
         return {"sha": f"merge{number}", "merged": True}
 
+    async def create_tag(self, tag, sha, repo=None):
+        self.tags = {**getattr(self, "tags", {}), tag: (repo, sha)}
+
+    async def force_branch(self, branch, sha, repo=None):
+        self.branches = {**getattr(self, "branches", {}), branch: (repo, sha)}
+
     async def dispatch_workflow(self, workflow, ref, repo=None):
         self.dispatched = [*getattr(self, "dispatched", []), (repo, workflow, ref)]
 

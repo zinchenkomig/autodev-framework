@@ -129,6 +129,9 @@ export interface Project {
   stage_limit: number // the scout stops at this many tasks on stage or on their way there
   scout_run: ScoutRun | null
   stage_load: number | null // what counts against stage_limit
+  autopilot: number // releases autodev may still ship on its own; 0: off
+  preview: { version: string; sha: string; at: string } | null // the version open side by side
+  preview_url: string | null // where versions open; null: the cluster doesn't deploy this project
   model: string | null
   effort: string | null
   max_parallel: number
@@ -136,7 +139,7 @@ export interface Project {
   task_counts: Partial<Record<TaskStatus, number>>
 }
 
-export type ProjectInput = Omit<Project, 'task_counts' | 'scout_run' | 'stage_load'>
+export type ProjectInput = Omit<Project, 'task_counts' | 'scout_run' | 'stage_load' | 'autopilot' | 'preview' | 'preview_url'>
 
 /** Create the repo on GitHub; a brief becomes the project's first task. */
 export interface NewRepo {
@@ -153,7 +156,9 @@ export interface Release {
   release_notes: string | null
   release_prs: { repo: string; pr_number: number; pr_url: string; merged: boolean }[]
   error: string | null
-  created_by: string | null
+  created_by: string | null // dashboard | telegram | autopilot
+  tag: string | null // the git tag of a release that reached prod
+  sha: string | null
   production_deployed_at: string | null
   created_at: string
 }
@@ -279,6 +284,11 @@ export const api = {
   deleteProject: (id: string) => request<void>(`/api/projects/${id}`, { method: 'DELETE' }),
   release: (id: string) => post<Release>(`/api/projects/${id}/release`),
   runScout: (id: string) => post<Project>(`/api/projects/${id}/scout`),
+  /** How many releases autodev ships without the owner; 0 stops it. */
+  setAutopilot: (id: string, releases: number) =>
+    request<Project>(`/api/projects/${id}/autopilot`, { method: 'PUT', body: JSON.stringify({ releases }) }),
+  /** Open a version side by side: the preview stage switches to it. */
+  openVersion: (id: string, releaseId: string) => post<Project>(`/api/projects/${id}/preview`, { release_id: releaseId }),
   secrets: (id: string) => request<ProjectSecrets>(`/api/projects/${id}/secrets`),
   setSecret: (id: string, env: SecretEnv, name: string, value: string) =>
     request<ProjectSecrets>(`/api/projects/${id}/secrets/${env}/${encodeURIComponent(name)}`, {

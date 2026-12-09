@@ -113,6 +113,10 @@ class Project(Base):
     # The scout stops at this many tasks on stage or on their way there, follow-ups included.
     stage_limit: Mapped[int] = mapped_column(Integer, nullable=False, default=10, server_default="10")
     scout_run: Mapped[dict | None] = mapped_column(JSONB(), nullable=True)  # the last run
+    # How many more releases autodev ships on its own, without the owner (0: off; see autodev/autopilot.py).
+    autopilot: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    # The version open side by side on the preview stage: {"version", "sha", "at"} (see autodev/versions.py).
+    preview: Mapped[dict | None] = mapped_column(JSONB(), nullable=True)
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC), nullable=False
@@ -309,7 +313,10 @@ class Release(Base):
     # [{"repo": "owner/name", "pr_number": 1, "pr_url": "...", "merged": false}]
     release_prs: Mapped[list[dict] | None] = mapped_column(JSONB(), nullable=True, default=list)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
-    created_by: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    created_by: Mapped[str | None] = mapped_column(String(100), nullable=True)  # dashboard | telegram | autopilot
+    # Once deployed: the git tag on the prod branch's merge commit, and that commit (autodev/versions.py).
+    tag: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    sha: Mapped[str | None] = mapped_column(String(64), nullable=True)
     production_deployed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC), nullable=False

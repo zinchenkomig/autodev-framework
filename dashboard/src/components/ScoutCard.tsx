@@ -66,7 +66,11 @@ export function ScoutCard({ project, onChange }: { project: Project; onChange: (
           </button>
         ))}
       </div>
-      <p className="text-sm text-muted">{MODES.find((m) => m.value === project.scout)?.hint}</p>
+      <p className="text-sm text-muted">
+        {project.autopilot > 0
+          ? 'Пока включён автопилот, скаут сам отправляет найденное в разработку и не ждёт между проходами.'
+          : MODES.find((m) => m.value === project.scout)?.hint}
+      </p>
       {run && !working && (
         <p className="text-sm">
           <span className={run.state === 'failed' ? 'text-bad' : 'text-muted'}>

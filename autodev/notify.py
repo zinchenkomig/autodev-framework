@@ -118,11 +118,28 @@ async def blocked(task: Task, reason: str) -> None:
 
 async def released(release: Release, project: Project, tasks: list[Task]) -> None:
     lines = "\n".join(f"• {html.escape(f'#{t.ticket_number} {t.title}')}" for t in tasks[:30])
-    await _send(f"🚀 <b>{html.escape(project.name)}</b> {html.escape(release.version)} в проде\n\n{lines}")
+    text = f"🚀 <b>{html.escape(project.name)}</b> {html.escape(release.version)} в проде\n\n{lines}"
+    if release.created_by == "autopilot":
+        text += (
+            f"\n\n🤖 Автопилот: осталось релизов — {project.autopilot}"
+            if project.autopilot
+            else "\n\n🤖 Автопилот выключен: релизов больше не осталось"
+        )
+    await _send(text)
 
 
-async def release_failed(release: Release, project: Project, reason: str) -> None:
-    await _send(
+async def release_failed(release: Release, project: Project, reason: str, autopilot_stopped: bool = False) -> None:
+    text = (
         f"⚠️ Релиз <b>{html.escape(project.name)}</b> {html.escape(release.version)} застрял\n\n"
         f"<pre>{html.escape(reason[:800])}</pre>"
+    )
+    if autopilot_stopped:
+        text += "\n\n🤖 Автопилот выключен: разберитесь с релизом и включите его снова на странице проекта."
+    await _send(text)
+
+
+async def autopilot_stopped(project: Project, reason: str) -> None:
+    await _send(
+        f"🤖 Автопилот <b>{html.escape(project.name)}</b> выключен: {html.escape(reason[:800])}\n\n"
+        "Включить снова — на странице проекта."
     )

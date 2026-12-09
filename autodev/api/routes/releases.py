@@ -33,7 +33,9 @@ class ReleaseResponse(BaseModel):
     release_notes: str | None
     release_prs: list[ReleasePR]
     error: str | None
-    created_by: str | None
+    created_by: str | None  # dashboard | telegram | autopilot
+    tag: str | None  # the git tag of a deployed release: the version
+    sha: str | None  # the prod commit it tags
     production_deployed_at: datetime | None
     created_at: datetime
 
@@ -49,6 +51,8 @@ def release_to_response(release: Release) -> ReleaseResponse:
         release_prs=[ReleasePR(**p) for p in release.release_prs or []],
         error=release.error,
         created_by=release.created_by,
+        tag=release.tag,
+        sha=release.sha,
         production_deployed_at=release.production_deployed_at,
         created_at=release.created_at,
     )

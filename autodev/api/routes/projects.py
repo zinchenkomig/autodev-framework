@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import uuid
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
@@ -13,11 +14,11 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from autodev import scaffold, scout, secrets
+from autodev import scaffold, scout, secrets, versions
 from autodev.api.database import get_session
 from autodev.api.routes.releases import ReleaseResponse, release_to_response
 from autodev.core.config import Effort, RepoSpec, get_settings
-from autodev.core.models import Chat, Project, Task, TaskStatus
+from autodev.core.models import Chat, Project, Release, Task, TaskStatus
 from autodev.integrations.github import GitHubClient
 from autodev.release import ReleaseError, start_release
 
@@ -96,6 +97,9 @@ class ProjectResponse(ProjectBody):
     task_counts: dict[str, int]
     scout_run: dict | None = None  # the last run: {state, at, found, summary, ...}
     stage_load: int | None = None  # what counts against stage_limit (a single project's response)
+    autopilot: int = 0  # releases autodev may still ship on its own; 0: off
+    preview: dict | None = None  # the version open side by side: {version, sha, at}
+    preview_url: str | None = None  # where versions open; None: the cluster doesn't deploy this project
     created_at: datetime
     updated_at: datetime
 
@@ -127,6 +131,9 @@ def to_response(project: Project, counts: dict[str, int] | None = None, load: in
         stage_limit=project.stage_limit,
         scout_run=project.scout_run,
         stage_load=load,
+        autopilot=project.autopilot,
+        preview=project.preview,
+        preview_url=versions.preview_url(project, get_settings()),
         model=project.model,
         effort=project.effort,
         max_parallel=project.max_parallel,
@@ -280,6 +287,45 @@ async def release_project(project_id: str, session: Annotated[AsyncSession, Depe
         except httpx.HTTPStatusError as exc:
             raise HTTPException(502, f"GitHub: {exc.response.status_code} {exc.response.text[:300]}") from exc
     return release_to_response(release)
+
+
+class AutopilotBody(BaseModel):
+    releases: int = Field(ge=0, le=500)  # how many releases to ship without the owner; 0 stops it
+
+
+@router.put("/{project_id}/autopilot", summary="Let autodev ship this many releases on its own (0: stop)")
+async def set_autopilot(
+    project_id: str, body: AutopilotBody, session: Annotated[AsyncSession, Depends(get_session)]
+) -> ProjectResponse:
+    project = await _load(session, project_id)
+    project.autopilot = body.releases
+    await session.flush()
+    return to_response(project, (await _counts(session)).get(project.id), await scout.stage_load(session, project.id))
+
+
+class PreviewBody(BaseModel):
+    release_id: uuid.UUID  # a release that reached prod
+
+
+@router.post("/{project_id}/preview", summary="Open a version side by side (moves branch preview to it)")
+async def open_preview(
+    project_id: str, body: PreviewBody, session: Annotated[AsyncSession, Depends(get_session)]
+) -> ProjectResponse:
+    project = await _load(session, project_id)
+    release = await session.get(Release, body.release_id)
+    if release is None:
+        raise HTTPException(404, "Release not found")
+    async with GitHubClient(token=get_settings().github_token) as gh:
+        try:
+            await versions.open_version(gh, project, release, get_settings())
+        except versions.VersionError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except httpx.HTTPStatusError as exc:
+            raise HTTPException(502, f"GitHub: {exc.response.status_code} {exc.response.text[:300]}") from exc
+        except httpx.HTTPError as exc:
+            raise HTTPException(502, f"GitHub: {exc}") from exc
+    await session.flush()
+    return to_response(project, (await _counts(session)).get(project.id), await scout.stage_load(session, project.id))
 
 
 class SecretsResponse(BaseModel):

@@ -1,4 +1,4 @@
-"""Worker process: developer slots and the loops beside them — delivery, planner, PM, scout, chats, full diffs."""
+"""Worker process: developer slots and the loops beside them — delivery, planner, PM, scout (and autopilot), chats, full diffs."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from autodev.core.models import (
     TaskStatus,
     TaskTransition,
 )
-from autodev.worker import acceptor, chat, full_diff, planner, scout
+from autodev.worker import acceptor, autopilot, chat, full_diff, planner, scout
 from autodev.worker.context import WorkerContext
 from autodev.worker.delivery import Delivery
 from autodev.worker.developer import develop
@@ -182,8 +182,14 @@ class Worker:
         await self._one_at_a_time(acceptor.AGENT, acceptor.next_request, acceptor.accept)
 
     async def scout_loop(self) -> None:
-        """The scout walks idle projects and finds what to change."""
-        await self._one_at_a_time(scout.AGENT, scout.next_run, scout.run)
+        """The scout walks idle projects and finds what to change; the autopilot ships what it brought."""
+
+        async def next_run(ctx: WorkerContext) -> str | None:
+            # A ready batch goes to prod before the scout looks for the next one.
+            await autopilot.tick(ctx)
+            return await scout.next_run(ctx)
+
+        await self._one_at_a_time(scout.AGENT, next_run, scout.run)
 
     async def _one_at_a_time(self, agent: str, next_item, run) -> None:
         """An agent beside the developer slots: takes what *next_item* returns (a task or project id)

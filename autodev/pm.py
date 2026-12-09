@@ -22,11 +22,11 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from sqlalchemy import select
+from sqlalchemy import String, cast, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autodev import scout
-from autodev.core.models import Chat, ChatMessage, Task, TaskStatus
+from autodev.core.models import MERGED_STATUSES, Chat, ChatMessage, Task, TaskStatus
 
 #: Task metadata: whether the PM works on the task (absent: the project's default).
 KEY = "pm"
@@ -143,3 +143,16 @@ def finish_acceptance(metadata: dict, state: str, **fields) -> None:
 
 def _now() -> str:
     return datetime.now(UTC).isoformat()
+
+
+async def checking(session: AsyncSession, project_id: str) -> bool:
+    """The PM is walking a task of the project on stage: what it finds comes first."""
+    rows = await session.execute(
+        select(Task).where(
+            Task.project_id == project_id,
+            Task.parent_id.is_(None),
+            Task.status.in_(MERGED_STATUSES),
+            cast(Task.metadata_, String).like(f'%"{CHECKING}"%'),
+        )
+    )
+    return any((acceptance(t) or {}).get("state") == CHECKING for t in rows.scalars())
