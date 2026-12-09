@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 import httpx
 from sqlalchemy import String, cast, select
 
-from autodev import notify, pm, review, scaffold
+from autodev import autopilot, notify, pm, review, scaffold, scout, versions
 from autodev.core.models import OPEN_STATUSES, Project, Release, ReleaseStatus, Task, TaskArtifact, TaskStatus
 from autodev.integrations.github import GitHubClient
 from autodev.worker import acceptor, cluster, full_diff, qa
@@ -452,7 +452,7 @@ async def advance_release(ctx: WorkerContext, gh: GitHubClient, release_id) -> N
                 continue
             pr = await gh.get_pr(entry["pr_number"], repo=entry["repo"])
             if pr.get("merged"):
-                entry["merged"] = True
+                entry.update(merged=True, sha=pr.get("merge_commit_sha"))
                 continue
             if pr.get("state") == "closed":
                 problem = f"{entry['pr_url']} was closed"
@@ -466,8 +466,8 @@ async def advance_release(ctx: WorkerContext, gh: GitHubClient, release_id) -> N
             try:
                 # A merge commit, not squash: squashing stage into main would make
                 # every later stage→main PR conflict.
-                await gh.merge_pr(entry["pr_number"], merge_method="merge", repo=entry["repo"])
-                entry["merged"] = True
+                merged = await gh.merge_pr(entry["pr_number"], merge_method="merge", repo=entry["repo"])
+                entry.update(merged=True, sha=merged.get("sha"))
                 if project is not None:
                     await scaffold.build_image(gh, entry["repo"], project.prod_branch, ctx.settings)
             except httpx.HTTPStatusError as exc:
@@ -481,6 +481,17 @@ async def advance_release(ctx: WorkerContext, gh: GitHubClient, release_id) -> N
         elif all(p.get("merged") for p in prs):
             release.status = ReleaseStatus.DEPLOYED
             release.production_deployed_at = datetime.now(UTC)
+            try:
+                await versions.tag(gh, release)
+            except httpx.HTTPError as exc:  # the release is out anyway; «Открыть» tags it later
+                logger.warning("release %s: tagging failed: %s", release.version, exc)
+        stopped = False
+        if project is not None:
+            was = project.autopilot
+            autopilot.after_release(project, release)
+            stopped = was > 0 and project.autopilot == 0 and release.status == ReleaseStatus.FAILED
+            if release.status == ReleaseStatus.DEPLOYED and project.autopilot > 0 and not scout.active(project):
+                scout.request(project)  # the next batch starts now, not after the idle interval
         await session.commit()
         status, version = release.status, release.version
         task_ids = list(release.tasks or [])
@@ -488,7 +499,7 @@ async def advance_release(ctx: WorkerContext, gh: GitHubClient, release_id) -> N
     if project is None:
         return
     if status == ReleaseStatus.FAILED:
-        await notify.release_failed(release, project, problem or "")
+        await notify.release_failed(release, project, problem or "", autopilot_stopped=stopped)
     elif status == ReleaseStatus.DEPLOYED:
         released = []
         for task_id in task_ids:

@@ -99,6 +99,14 @@ def stage_url(repo: str, settings: Settings) -> str:
     return f"https://{repo.split('/', 1)[1].lower()}.stage.{settings.apps_domain}"
 
 
+#: The branch the cluster deploys beside stage, with a fresh database: the version the owner opened.
+PREVIEW_BRANCH = "preview"
+
+
+def preview_url(repo: str, settings: Settings) -> str:
+    return f"https://{repo.split('/', 1)[1].lower()}-preview.stage.{settings.apps_domain}"
+
+
 # What every task in a deployed repo should know beyond its CLAUDE.md (repos scaffolded
 # before secrets and extraManifests existed don't describe them).
 PLATFORM_NOTES = """\

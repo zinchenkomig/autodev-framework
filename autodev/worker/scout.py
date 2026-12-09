@@ -20,13 +20,12 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import String, cast, func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autodev import notify, pm, scout
 from autodev.core.claude import READ_ONLY_WITH_SCRIPTS, ClaudeRunner
 from autodev.core.models import (
-    MERGED_STATUSES,
     OPEN_STATUSES,
     Priority,
     Project,
@@ -108,7 +107,7 @@ async def next_run(ctx: WorkerContext) -> str | None:
 
 
 async def _due(ctx: WorkerContext, session: AsyncSession, project: Project) -> bool:
-    if project.scout == scout.OFF:
+    if scout.mode(project) == scout.OFF:
         return False
     last = scout.last_run(project)
     collecting = last.get("collecting") and last.get("state") == scout.DONE
@@ -117,35 +116,18 @@ async def _due(ctx: WorkerContext, session: AsyncSession, project: Project) -> b
     elif last.get("state") == scout.DONE and last.get("found") == 0:
         # Nothing found: the code hardly changes by the hour, don't pay to read it again.
         wait = ctx.settings.scout_idle_interval
+    elif project.autopilot and last.get("state") == scout.DONE:
+        wait = 0  # the owner asked to keep going while there is something to do
     else:
         wait = ctx.settings.scout_interval
     if last.get("at") and datetime.now(UTC) - datetime.fromisoformat(last["at"]) < timedelta(seconds=wait):
         return False
-    if await _count(session, project.id, OPEN_STATUSES) or await _accepting(session, project.id):
+    if await scout.count(session, project.id, OPEN_STATUSES) or await pm.checking(session, project.id):
         return False
     # A batch the owner is still going through: the next one waits.
-    if not last.get("collecting") and await _count(session, project.id, {TaskStatus.PROPOSED}):
+    if not last.get("collecting") and await scout.count(session, project.id, {TaskStatus.PROPOSED}):
         return False
     return await scout.room(session, project) > 0
-
-
-async def _count(session: AsyncSession, project_id: str, statuses) -> int:
-    return await session.scalar(
-        select(func.count()).select_from(Task).where(Task.project_id == project_id, Task.status.in_(statuses))
-    )
-
-
-async def _accepting(session: AsyncSession, project_id: str) -> bool:
-    """The PM is walking a task on stage: what it finds comes first."""
-    rows = await session.execute(
-        select(Task).where(
-            Task.project_id == project_id,
-            Task.parent_id.is_(None),
-            Task.status.in_(MERGED_STATUSES),
-            cast(Task.metadata_, String).like(f'%"{pm.CHECKING}"%'),
-        )
-    )
-    return any((pm.acceptance(t) or {}).get("state") == pm.CHECKING for t in rows.scalars())
 
 
 async def run(ctx: WorkerContext, project_id: str) -> None:
@@ -214,7 +196,7 @@ async def run(ctx: WorkerContext, project_id: str) -> None:
             project = await session.get(Project, project_id)
             # As many as asked: there may be more. Only the mode collects batches, not the button.
             collecting = (
-                project.scout == scout.PROPOSE and len(tasks) >= limit and await scout.room(session, project) > 0
+                scout.mode(project) == scout.PROPOSE and len(tasks) >= limit and await scout.room(session, project) > 0
             )
             batch = await _proposals(session, project_id)
         await _finish(
@@ -274,7 +256,7 @@ async def _file(ctx: WorkerContext, project_id: str, findings: list[dict], shots
         project = await session.get(Project, project_id, with_for_update=True)
         # The session took a while: the owner may have added tasks meanwhile.
         findings = findings[: await scout.room(session, project)]
-        status = TaskStatus.QUEUED if project.scout == scout.AUTO else TaskStatus.PROPOSED
+        status = TaskStatus.QUEUED if scout.mode(project) == scout.AUTO else TaskStatus.PROPOSED
         tasks = []
         for finding in findings:
             task = Task(

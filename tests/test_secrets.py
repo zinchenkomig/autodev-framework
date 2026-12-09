@@ -58,11 +58,11 @@ def test_seal_is_bound_to_namespace_and_name() -> None:
 
 
 def test_render_parse_roundtrip() -> None:
-    data = {"stage": {"B": "y", "A": "x"}, "prod": {}}
+    data = {"stage": {"B": "y", "A": "x"}, "prod": {}, "preview": {"A": "z"}}
     text = secrets.render(data)
     assert text.startswith("# Managed by AutoDev")
     assert secrets.parse(text) == data
-    assert secrets.parse("") == {"stage": {}, "prod": {}}
+    assert secrets.parse("") == {"stage": {}, "prod": {}, "preview": {}}
 
 
 class FakeFilesGitHub:
@@ -144,11 +144,22 @@ async def test_update_commits_the_same_file_to_both_branches(deployed) -> None:
     gh.files[("stage", secrets.PATH)] = gh.files[("main", secrets.PATH)]
     gh.commits.clear()
     await secrets.update(gh, _project(), "stage", "X", None, deployed)
-    assert secrets.parse(gh.files[("main", secrets.PATH)]) == {"stage": {}, "prod": {}}
+    assert secrets.parse(gh.files[("main", secrets.PATH)]) == {"stage": {}, "prod": {}, "preview": {}}
     assert len(gh.commits) == 2
 
     with pytest.raises(LookupError):
         await secrets.update(gh, _project(), "stage", "X", None, deployed)
+
+
+async def test_stage_secrets_are_sealed_for_opened_versions_too(deployed) -> None:
+    gh = FakeFilesGitHub()
+    await secrets.update(gh, _project(), "stage", "API_KEY", "k1", deployed)
+    sealed = secrets.parse(gh.files[("stage", secrets.PATH)])
+    assert _unseal(sealed["stage"]["API_KEY"], "p-notes-stage/app-secrets") == "k1"
+    assert _unseal(sealed["preview"]["API_KEY"], "p-notes-preview/app-secrets") == "k1"
+    names = await secrets.update(gh, _project(), "stage", "API_KEY", None, deployed)
+    assert names == {"stage": [], "prod": []}
+    assert secrets.parse(gh.files[("main", secrets.PATH)])["preview"] == {}
 
 
 @pytest.mark.parametrize(

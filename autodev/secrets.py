@@ -5,6 +5,9 @@ Repos the cluster deploys (:func:`autodev.scaffold.deployed`) carry ``deploy/sec
 Secret ``app-secrets`` (hetzner-gitops: charts/project). The chart turns it into a SealedSecret
 that reaches the app as env. Only the controller's private key opens it, so the file is plain
 repo content: the same on the stage and prod branches, and the agent may read it (names only).
+
+An opened version (:mod:`autodev.versions`) runs in ``p-<repo>-preview`` with stage's secrets:
+every stage secret is also sealed for it, under ``secretEnv.preview``.
 """
 
 from __future__ import annotations
@@ -29,7 +32,9 @@ from autodev.integrations.github import GitHubClient
 
 PATH = "deploy/secrets.yaml"
 SECRET_NAME = "app-secrets"
-ENVS = ("stage", "prod")
+ENVS = ("stage", "prod")  # what the owner sets
+PREVIEW = "preview"  # gets a copy of stage's, sealed for its own namespace
+FILE_ENVS = (*ENVS, PREVIEW)
 NAME = re.compile(r"^[A-Z_][A-Z0-9_]{0,127}$")
 # Set by the platform; a secret of the same name would be silently shadowed by them.
 RESERVED = {"PORT", "GIT_SHA", "APP_ENV", "PUBLIC_URL", "DATABASE_URL"}
@@ -37,7 +42,7 @@ RESERVED = {"PORT", "GIT_SHA", "APP_ENV", "PUBLIC_URL", "DATABASE_URL"}
 HEADER = """\
 # Managed by AutoDev (dashboard: project → Secrets). Don't edit by hand.
 # secretEnv.<env>.<NAME>: sealed for namespace p-<repo>-<env>, Secret app-secrets;
-# the app gets each one as env NAME.
+# the app gets each one as env NAME. preview (an opened version) gets stage's.
 """
 
 
@@ -70,11 +75,11 @@ def seal(value: str, cert_pem: bytes, namespace: str, name: str = SECRET_NAME) -
 
 def parse(text: str) -> dict[str, dict[str, str]]:
     data = (yaml.safe_load(text) or {}).get("secretEnv") or {}
-    return {env: dict(data.get(env) or {}) for env in ENVS}
+    return {env: dict(data.get(env) or {}) for env in FILE_ENVS}
 
 
 def render(secrets: dict[str, dict[str, str]]) -> str:
-    data = {"secretEnv": {env: dict(sorted(secrets[env].items())) for env in ENVS}}
+    data = {"secretEnv": {env: dict(sorted(secrets.get(env, {}).items())) for env in FILE_ENVS}}
     return HEADER + yaml.safe_dump(data, sort_keys=False, width=1_000_000)
 
 
@@ -102,12 +107,16 @@ async def update(
     if value is None:
         if secrets[env].pop(name, None) is None:
             raise LookupError(name)
+        if env == "stage":
+            secrets[PREVIEW].pop(name, None)
         message = f"chore(secrets): remove {name} ({env})"
     else:
         async with httpx.AsyncClient(timeout=10) as http:
             response = await http.get(settings.sealed_secrets_cert_url)
             response.raise_for_status()
         secrets[env][name] = seal(value, response.content, namespace(repo, env))
+        if env == "stage":
+            secrets[PREVIEW][name] = seal(value, response.content, namespace(repo, PREVIEW))
         message = f"chore(secrets): set {name} ({env})"
 
     content = render(secrets)

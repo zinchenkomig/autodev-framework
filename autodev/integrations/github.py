@@ -161,6 +161,25 @@ class GitHubClient:
         response.raise_for_status()
         return response.json()
 
+    async def create_tag(self, tag: str, sha: str, repo: str | None = None) -> None:
+        """Tag commit *sha* (a lightweight tag). A tag already there is left as it is."""
+        try:
+            await self.create_ref(f"refs/tags/{tag}", sha, repo)
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code != 422 or "already exists" not in exc.response.text:
+                raise
+
+    async def force_branch(self, branch: str, sha: str, repo: str | None = None) -> None:
+        """Point *branch* at *sha*, creating it if needed and dropping whatever it pointed at."""
+        resolved = self._resolve_repo(repo)
+        response = await self._client.patch(
+            f"/repos/{resolved}/git/refs/heads/{branch}", json={"sha": sha, "force": True}
+        )
+        if response.status_code == 422 and "does not exist" in response.text:
+            await self.create_ref(f"refs/heads/{branch}", sha, repo)
+            return
+        response.raise_for_status()
+
     # ------------------------------------------------------------------
     # Repositories
     # ------------------------------------------------------------------

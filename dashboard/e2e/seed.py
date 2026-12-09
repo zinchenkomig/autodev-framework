@@ -264,6 +264,8 @@ async def seed(session) -> int:
                 tasks=[],
                 release_notes="- Вход по ссылке из письма\n- Импорт из CSV",
                 release_prs=[pull | {"merged": True}],
+                tag="v2026-11-25-1",
+                sha="3f1c2a9d0b7e4c5a8f6d1e2b3c4a5d6e7f8a9b0c",
                 production_deployed_at=ago(days=3),
                 created_at=ago(days=3),
             ),

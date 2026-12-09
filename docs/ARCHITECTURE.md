@@ -20,7 +20,8 @@
 │  delivery        ── every 2×poll: CI → merge → stage → ✅  │
 │                     + pending releases (stage→main merge)  │
 │  pm              ── test on stage before the owner         │
-│  scout           ── walk an idle project, file findings    │
+│  scout           ── walk an idle project, file findings;   │
+│                     autopilot: ship a ready batch to prod  │
 │  planner         ── requested test-plan rebuilds           │
 │  full diff       ── one compare link per task + follow-ups │
 │  chat-1..N       ── answer the owner in chats (read-only)  │
@@ -44,6 +45,8 @@
 | `autodev/review.py` | the owner's check on stage: test-plan ticks, «verified», plan versions |
 | `autodev/chats.py` | chat subjects: the agent's context and the actions it may propose |
 | `autodev/release.py` | start a release: the stage→prod PR |
+| `autodev/autopilot.py` | the autopilot: when a batch is ready for prod, the count-down of releases |
+| `autodev/versions.py` | versions: release tags, opening one on the preview stage |
 | `autodev/scaffold.py` | projects started from scratch: the deploy contract and the first task |
 | `autodev/secrets.py` | project secrets, sealed into the repo's `deploy/secrets.yaml` |
 | `autodev/notify.py` | Telegram notifications |
@@ -59,6 +62,7 @@
 | `autodev/worker/cluster.py` | why a deploy didn't come up (for projects the cluster deploys) |
 | `autodev/worker/acceptor.py` | the PM tests a main task on stage before the owner is notified |
 | `autodev/worker/scout.py` | the scout's pass over a project |
+| `autodev/worker/autopilot.py` | the autopilot's turn in the scout loop: start the release of a ready batch |
 | `autodev/worker/planner.py` | rebuild a main task's test plan from the task, its follow-ups and stage |
 | `autodev/worker/full_diff.py` | one GitHub compare for a task with its follow-ups |
 | `autodev/worker/chat.py` | chat slots: one read-only Claude turn per owner message |
@@ -135,7 +139,8 @@
    - opens the stage→prod PR
    - the delivery loop merges it with a merge commit once its checks pass. A squash here would
      make the next stage→main PR conflict.
-   - then the tasks become `released`.
+   - then the tasks become `released`, and the release becomes a version: the tag `v<version>`
+     (`v2026-12-09-1`) on the prod merge commit, kept in `Release.tag` / `Release.sha` (see Versions).
 
 ## Owner actions
 
@@ -181,12 +186,44 @@ it is: `bug`, `ux`, `feature` (the idea needs it and the product doesn't do it y
   no new batch starts while any proposal waits for a decision. The button skips all of that except the limit. Pausing the developers pauses the scout.
 - **The brake** (`Project.stage_limit`, default 10): tasks `on_stage`, open or `proposed`, follow-ups included,
   plus the scout's own `failed` ones. The scout never files past it; it doesn't hold back the owner's tasks.
-  Releases stay with the owner, so an unattended project fills up to the limit and stops.
+  Without the autopilot releases stay with the owner, so an unattended project fills up to the limit and stops.
 - **Memory**: the prompt lists the project's recent tasks and rejections. Rejections also go to
   `pm.history`, so the PM learns from them too.
 - Scout tasks are `low` priority and go through the usual pipeline (the PM's brief and acceptance included).
 - The last run is in `Project.scout_run` (`requested`, `running`, `done`, `failed`). A rate limit or a
   restart leaves it `requested`, so it runs again.
+
+## Autopilot
+
+The owner lets autodev ship on its own (`autodev/autopilot.py`, `autodev/worker/autopilot.py`):
+`Project.autopilot` is how many releases it may still start (0: off; «Автопилот» on the project page,
+`PUT /api/projects/{id}/autopilot {"releases": N}`).
+
+- **The scout** works as `auto` whatever `Project.scout` says (`scout.mode`), and after a run that found
+  something it doesn't wait `AUTODEV_SCOUT_INTERVAL` (after one that found nothing it still waits the idle interval).
+- **Ready** (`autopilot.ready`): nothing open (queued/in_progress/ci/deploying, follow-ups included), nothing
+  `proposed`, the PM isn't checking, no release is pending, something is `on_stage`, and either the stage
+  limit is full or the scout's last run found nothing. The owner's ticks and «Проверено» are not waited for.
+- **Release**: the scout loop calls `worker/autopilot.tick` before it picks a project, so it pauses with the scout
+  (the owner's pause, Claude's limit, a pending update). It cancels the scout's own `failed` tasks (they'd hold the
+  limit forever; the reason says so, Retry brings them back) and calls `start_release(..., by="autopilot")`.
+  If only such failed tasks fill the limit, it cancels them and the scout goes on.
+- **After**: `advance_release` counts an autopilot release down once it is deployed and asks the scout for
+  the next batch at once; a failed one sets `autopilot = 0` and the Telegram message says the autopilot is off.
+  A release that can't even start (nothing new on stage) also switches it off.
+- **Resources**: Claude's rate limit pauses every loop (`WorkerContext.pause`), so the autopilot goes on exactly
+  while there is subscription left.
+
+## Versions
+
+Every deployed release (the owner's or the autopilot's) is tagged `v<version>` with dots as dashes on the prod
+merge commit (`autodev/versions.py`; `Release.tag`, `Release.sha`). On the project page «Версии» lists them.
+«Открыть» (`POST /api/projects/{id}/preview {"release_id"}`) force-moves the branch `preview` of the project's
+repo to that commit (a release from before tags is tagged then) and starts its image build; `Project.preview`
+= `{version, sha, at}`. Only for repos the cluster deploys (`scaffold.deployed`): hetzner-gitops runs branch
+`preview` at `https://<repo>-preview.stage.<AUTODEV_APPS_DOMAIN>` with a fresh database, from `deploy/values.yaml`,
+`values-stage.yaml`, `values-preview.yaml` and `secretEnv.preview`. Stage and prod don't change. Setting a stage
+secret also seals it for `p-<repo>-preview` (`autodev/secrets.py`), so a version gets stage's secrets.
 
 ## Chats
 
@@ -245,8 +282,8 @@ the new-task sheet.
   «Проверено» and «Доработать» — stay at the bottom of the screen (`components/task/Verdict.tsx`), and
   so does taking «Проверено» back.
 - **Project page** (`app/projects/[id]/page.tsx`): its tasks (the home screen narrowed to it) and the
-  pause, the release (quiet until everything on stage is checked), the scout with its mode switch, past
-  releases. What a project is set up with —
+  pause, the release (quiet until everything on stage is checked), the scout with its mode switch, the
+  autopilot (`components/AutopilotCard.tsx`), its versions with «Открыть». What a project is set up with —
   the form and its secrets — is a page of its own (`…/settings`).
 
 ## Subscription limits
