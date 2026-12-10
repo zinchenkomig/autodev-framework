@@ -526,12 +526,12 @@ async def test_cors_only_for_local_dev(client) -> None:
 
 async def test_claude_models_settings(client) -> None:
     r = (await client.get("/api/settings/claude-models")).json()
-    assert r["developer:simple"] == {"model": "sonnet", "effort": "medium"}
+    assert r["developer:hard"] == {"model": "claude-fable-5-2", "effort": "xhigh"}
 
     r = await client.put("/api/settings/claude-models", json={"scout": {"model": "haiku", "effort": "low"}})
     assert r.status_code == 200 and r.json()["scout"] == {"model": "haiku", "effort": "low"}
     r = (await client.get("/api/settings/claude-models")).json()
-    assert r["scout"]["model"] == "haiku" and r["pm"] == {"model": "opus", "effort": "high"}
+    assert r["scout"]["model"] == "haiku" and r["pm"] == {"model": "opus", "effort": "medium"}
 
     assert (await client.put("/api/settings/claude-models", json={"boss": {"model": "x"}})).status_code == 422
     assert (await client.put("/api/settings/claude-models", json={"pm": {"effort": "huge"}})).status_code == 422

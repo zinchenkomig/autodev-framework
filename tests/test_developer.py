@@ -373,14 +373,14 @@ async def test_pm_writes_a_brief_the_developer_follows(wired, session_factory) -
 
 async def test_pm_rating_picks_the_developer_model(wired, session_factory) -> None:
     ctx, _, _ = wired
-    FakePM.result = ClaudeResult(ok=True, summary="", data={"status": "done", "brief": "b", "complexity": "simple"})
+    FakePM.result = ClaudeResult(ok=True, summary="", data={"status": "done", "brief": "b", "complexity": "hard"})
     t = await new_task(session_factory, metadata_={"pm": True})
     await develop(ctx, t.id, "developer-1")
 
     t = await reload(session_factory, t.id)
-    assert t.metadata_["complexity"] == "simple"
+    assert t.metadata_["complexity"] == "hard"
     assert FakePM.calls[0]["model"] == "opus"  # the PM's own pick
-    assert FakeRunner.calls[0]["model"] == "sonnet"  # the simple tier
+    assert FakeRunner.calls[0]["model"] == "claude-fable-5-2"  # the hard tier
 
 
 async def test_pm_off_fixes_and_qa_skip_the_brief(wired, session_factory) -> None:

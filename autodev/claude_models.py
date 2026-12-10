@@ -38,15 +38,16 @@ LABELS: dict[str, str] = {"simple": "простая", "normal": "обычная"
 SETTING = "claude_models"
 
 #: Slots of the settings: the developer's three tiers, then one per other role.
-#: A cheap model where the work is routine, the strongest where a mistake costs a round.
+#: The owner's choice: Opus at medium effort everywhere, the strongest model only where a hard
+#: task's mistake would cost a round.
 DEFAULTS: dict[str, dict[str, str]] = {
-    "developer:simple": {"model": "sonnet", "effort": "medium"},
-    "developer:normal": {"model": "opus", "effort": "high"},
-    "developer:hard": {"model": "claude-fable-5-2", "effort": "high"},
-    "reviewer": {"model": "opus", "effort": "high"},
-    "pm": {"model": "opus", "effort": "high"},
-    "scout": {"model": "sonnet", "effort": "high"},
-    "chat": {"model": "sonnet", "effort": "medium"},
+    "developer:simple": {"model": "opus", "effort": "medium"},
+    "developer:normal": {"model": "opus", "effort": "medium"},
+    "developer:hard": {"model": "claude-fable-5-2", "effort": "xhigh"},
+    "reviewer": {"model": "opus", "effort": "medium"},
+    "pm": {"model": "opus", "effort": "medium"},
+    "scout": {"model": "opus", "effort": "medium"},
+    "chat": {"model": "opus", "effort": "medium"},
 }
 
 
