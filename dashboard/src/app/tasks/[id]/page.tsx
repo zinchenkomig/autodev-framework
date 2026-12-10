@@ -18,7 +18,7 @@ import { Verdict } from '@/components/task/Verdict'
 import { WorkLog } from '@/components/task/WorkLog'
 import { Card, Collapsible, ErrorNote } from '@/components/ui'
 import { api, type Task } from '@/lib/api'
-import { SCOUT_KIND, cx, dateTime, feedbackKind, followUpRequest, isMerged, isRunning } from '@/lib/format'
+import { COMPLEXITY, SCOUT_KIND, cx, dateTime, feedbackKind, followUpRequest, isMerged, isRunning } from '@/lib/format'
 import { usePoll } from '@/lib/hooks'
 import { standing } from '@/lib/standing'
 
@@ -122,7 +122,9 @@ export default function TaskPage() {
 
   const brief = t.brief && (
     <Card className="p-4">
-      <div className="mb-1.5 text-sm font-semibold text-muted">ТЗ от PM</div>
+      <div className="mb-1.5 text-sm font-semibold text-muted">
+        ТЗ от PM{t.complexity && ` · задача ${COMPLEXITY[t.complexity]}`}
+      </div>
       <Collapsible>
         <Markdown text={t.brief} className="text-[15px] leading-relaxed" />
       </Collapsible>

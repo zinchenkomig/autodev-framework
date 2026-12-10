@@ -74,6 +74,9 @@ export function plural(n: number, forms: [string, string, string]): string {
 /** Claude models offered for a project or a task; the aliases follow the newest version. */
 export const MODELS: Record<string, string> = { 'claude-fable-5-2': 'Fable 5.2', opus: 'Opus', sonnet: 'Sonnet', haiku: 'Haiku' }
 
+/** The PM's rating of a task: the developer's model follows it. */
+export const COMPLEXITY: Record<string, string> = { simple: 'простая', normal: 'обычная', hard: 'сложная' }
+
 /** How hard Claude thinks (the CLI's --effort). */
 export const EFFORTS: Record<string, string> = { low: 'Низкое', medium: 'Среднее', high: 'Высокое', xhigh: 'Очень высокое', max: 'Максимум' }
 

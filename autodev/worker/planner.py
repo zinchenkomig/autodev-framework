@@ -95,8 +95,7 @@ async def refresh_plan(ctx: WorkerContext, task_id: uuid.UUID) -> None:
             await clone_stage(project, root / repo.split("/")[-1], ctx.env(), repo)
         runner = ClaudeRunner(
             str(root),
-            model=main.model or project.model or ctx.settings.model,
-            effort=main.effort or project.effort or ctx.settings.effort,
+            **await ctx.claude("pm", main, project),
             timeout=ctx.settings.claude_timeout,
             env=ctx.env(),
             system_prompt_append=prompts.PLANNER_SYSTEM,

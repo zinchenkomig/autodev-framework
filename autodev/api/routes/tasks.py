@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from autodev import pm, review, scout
+from autodev import claude_models, pm, review, scout
 from autodev.api.database import get_session
 from autodev.core.config import Effort
 from autodev.core.models import (
@@ -105,6 +105,7 @@ class TaskResponse(BaseModel):
     model: str | None  # the owner's Claude model for this task; None: the project's
     effort: str | None  # the owner's Claude effort for this task; None: the project's
     brief: str | None  # the PM's brief the developer followed
+    complexity: str | None  # the PM's rating: simple|normal|hard — picks the developer's model
     # The PM's check on stage before the owner's: {"state": checking|fixing|accepted|concerns|failed,
     # "summary", "issues": [titles], "fixes", "fix_task": {"id", "ticket_number"}}
     acceptance: dict | None
@@ -185,6 +186,7 @@ def to_response(task: Task, parent: Task | None = None, waiting: list[Task] = ()
         model=task.model,
         effort=task.effort,
         brief=pm.brief(task),
+        complexity=claude_models.complexity(task),
         acceptance=pm.acceptance(task),
         scout=(task.metadata_ or {}).get(scout.KEY),
         qa=(task.metadata_ or {}).get("qa"),

@@ -44,6 +44,7 @@ export interface Task {
   model: string | null // the owner's Claude model for this task; null: the project's
   effort: string | null // the owner's Claude effort for this task; null: the project's
   brief: string | null // the PM's brief the developer followed
+  complexity: 'simple' | 'normal' | 'hard' | null // the PM's rating: picks the developer's model
   acceptance: Acceptance | null // the PM's check on stage before the owner's
   scout: ScoutFinding | null // the scout found this one
   qa: { ok: boolean; problems: string[]; skipped: string | null } | null
@@ -226,6 +227,9 @@ export interface ProjectSecrets {
   prod: string[]
 }
 
+/** Each agent role's Claude model and effort ('' — the CLI's default); keys as in autodev/claude_models.py. */
+export type ClaudeModels = Record<string, { model: string; effort: string }>
+
 export interface TelegramSettings {
   bot_token: string
   owner_chat_id: string
@@ -349,6 +353,9 @@ export const api = {
 
   toggleDevelopers: () => post<{ enabled: boolean }>('/api/agents/developer/toggle'),
 
+  claudeModels: () => request<ClaudeModels>('/api/settings/claude-models'),
+  saveClaudeModels: (picks: ClaudeModels) =>
+    request<ClaudeModels>('/api/settings/claude-models', { method: 'PUT', body: JSON.stringify(picks) }),
   telegram: () => request<TelegramSettings>('/api/settings/telegram'),
   saveTelegram: (s: TelegramSettings) =>
     request<{ status: string }>('/api/settings/telegram', { method: 'PUT', body: JSON.stringify(s) }),

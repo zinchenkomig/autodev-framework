@@ -317,6 +317,11 @@ The brief, in Russian Markdown, for the developer (the owner reads it too):
 - **Готово, когда** — 3-7 checkable acceptance criteria.
 No file lists, no code, no endpoints: what to build, not how to code it.
 
+Rate the task for the developer (it picks how strong a model builds it): simple —
+a local change, clear from the brief, hard to get wrong; hard — many parts of the
+code, data migrations, concurrency, money or security, or a design that's easy to
+get subtly wrong; normal — everything else. When unsure, rate it higher.
+
 """
     + UI_RULES
 )

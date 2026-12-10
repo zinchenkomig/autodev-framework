@@ -7,8 +7,9 @@ from datetime import UTC, datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from autodev import claude_models
 from autodev.core.config import Settings
-from autodev.core.models import PAUSED_UNTIL_SETTING, Setting
+from autodev.core.models import PAUSED_UNTIL_SETTING, Project, Setting, Task
 from autodev.core.shell import git_env
 from autodev.integrations.github import GitHubClient
 from autodev.worker.store import Store
@@ -30,6 +31,15 @@ class WorkerContext:
 
     def env(self) -> dict[str, str]:
         return git_env(self.settings.github_token)
+
+    async def claude(
+        self, role: claude_models.Role, task: Task | None = None, project: Project | None = None
+    ) -> dict[str, str | None]:
+        """The model and effort for one of *role*'s sessions (:mod:`autodev.claude_models`)."""
+        async with self.session_factory() as session:
+            picks = await claude_models.load(session)
+        model, effort = claude_models.choose(picks, role, self.settings, task, project)
+        return {"model": model, "effort": effort}
 
     async def pause(self, until: datetime) -> None:
         """Claude's limit is hit: every loop waits until *until*, and the dashboard's header says so."""

@@ -165,8 +165,7 @@ async def run(ctx: WorkerContext, project_id: str) -> None:
         await clone_stage(project, checkout, ctx.env())
         runner = ClaudeRunner(
             str(checkout),
-            model=project.model or ctx.settings.model,
-            effort=project.effort or ctx.settings.effort,
+            **await ctx.claude("scout", project=project),
             timeout=ctx.settings.claude_timeout,
             env=ctx.env(),
             system_prompt_append=prompts.SCOUT_SYSTEM,

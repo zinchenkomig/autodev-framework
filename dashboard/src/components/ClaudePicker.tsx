@@ -28,7 +28,7 @@ export function ClaudePicker({
   )
 }
 
-function Select({
+export function Select({
   value,
   options,
   inherit,
