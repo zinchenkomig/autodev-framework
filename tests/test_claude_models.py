@@ -15,13 +15,13 @@ def _task(**metadata):
 def test_the_pm_rating_picks_the_developer_tier() -> None:
     picks = claude_models.merged(None)
     settings = Settings()
-    assert claude_models.choose(picks, "developer", settings, _task(complexity="simple")) == ("sonnet", "medium")
-    assert claude_models.choose(picks, "developer", settings, _task(complexity="hard"))[0] == "claude-fable-5-2"
+    assert claude_models.choose(picks, "developer", settings, _task(complexity="simple")) == ("opus", "medium")
+    assert claude_models.choose(picks, "developer", settings, _task(complexity="hard")) == ("claude-fable-5-2", "xhigh")
     # no rating (PM off, QA fixes) or junk: the normal tier
-    assert claude_models.choose(picks, "developer", settings, _task()) == ("opus", "high")
-    assert claude_models.choose(picks, "developer", settings, _task(complexity="huge")) == ("opus", "high")
+    assert claude_models.choose(picks, "developer", settings, _task()) == ("opus", "medium")
+    assert claude_models.choose(picks, "developer", settings, _task(complexity="huge")) == ("opus", "medium")
     # other roles don't depend on the rating
-    assert claude_models.choose(picks, "scout", settings, _task(complexity="hard")) == ("sonnet", "high")
+    assert claude_models.choose(picks, "scout", settings, _task(complexity="hard")) == ("opus", "medium")
 
 
 def test_the_owner_picks_win_field_by_field() -> None:
