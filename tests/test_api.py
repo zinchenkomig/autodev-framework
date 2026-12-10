@@ -522,3 +522,16 @@ async def test_cors_only_for_local_dev(client) -> None:
     assert r.headers["access-control-allow-origin"] == "http://localhost:3000"
     r = await client.get("/health", headers={"origin": "https://evil.example.com", "cookie": "a=b"})
     assert "access-control-allow-origin" not in r.headers
+
+
+async def test_claude_models_settings(client) -> None:
+    r = (await client.get("/api/settings/claude-models")).json()
+    assert r["developer:simple"] == {"model": "sonnet", "effort": "medium"}
+
+    r = await client.put("/api/settings/claude-models", json={"scout": {"model": "haiku", "effort": "low"}})
+    assert r.status_code == 200 and r.json()["scout"] == {"model": "haiku", "effort": "low"}
+    r = (await client.get("/api/settings/claude-models")).json()
+    assert r["scout"]["model"] == "haiku" and r["pm"] == {"model": "opus", "effort": "high"}
+
+    assert (await client.put("/api/settings/claude-models", json={"boss": {"model": "x"}})).status_code == 422
+    assert (await client.put("/api/settings/claude-models", json={"pm": {"effort": "huge"}})).status_code == 422

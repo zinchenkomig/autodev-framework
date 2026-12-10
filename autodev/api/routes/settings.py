@@ -2,18 +2,21 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import secrets
-from typing import Annotated
+from typing import Annotated, Literal
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from autodev import claude_models
 from autodev.api.database import get_session
+from autodev.core.config import Effort
 from autodev.core.models import Setting
 
 logger = logging.getLogger(__name__)
@@ -58,6 +61,30 @@ async def set_setting(session: AsyncSession, key: str, value: str) -> None:
         setting.value = value
     else:
         session.add(Setting(key=key, value=value))
+
+
+class ClaudePick(BaseModel):
+    model: str = Field(default="", max_length=100)  # "": the CLI's default
+    effort: Effort | Literal[""] = ""
+
+
+@router.get("/claude-models")
+async def get_claude_models(session: Annotated[AsyncSession, Depends(get_session)]) -> dict[str, ClaudePick]:
+    """Each agent role's model and effort (see autodev/claude_models.py), the defaults filled in."""
+    return {k: ClaudePick(**v) for k, v in (await claude_models.load(session)).items()}
+
+
+@router.put("/claude-models")
+async def update_claude_models(
+    picks: dict[str, ClaudePick], session: Annotated[AsyncSession, Depends(get_session)]
+) -> dict[str, ClaudePick]:
+    unknown = set(picks) - set(claude_models.DEFAULTS)
+    if unknown:
+        raise HTTPException(422, f"Unknown roles: {', '.join(sorted(unknown))}")
+    current = await claude_models.load(session)
+    current.update({k: v.model_dump() for k, v in picks.items()})
+    await set_setting(session, claude_models.SETTING, json.dumps(current))
+    return {k: ClaudePick(**v) for k, v in claude_models.merged(current).items()}
 
 
 @router.get("/telegram")

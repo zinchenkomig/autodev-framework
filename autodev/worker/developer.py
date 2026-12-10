@@ -8,7 +8,7 @@ import uuid
 import httpx
 from sqlalchemy import select
 
-from autodev import notify, pm, review
+from autodev import claude_models, notify, pm, review
 from autodev.core.claude import ClaudeResult, ClaudeRunner
 from autodev.core.models import Task, TaskStatus
 from autodev.worker import brief, prompts, reviewer
@@ -84,8 +84,12 @@ async def develop(ctx: WorkerContext, task_id: uuid.UUID, slot: str) -> None:
                     return
                 text = str(written.data.get("brief") or "").strip()
                 if written.ok and text:
-                    await log("info", f"📝 ТЗ готово, ${written.cost_usd:.2f}", details=text)
                     metadata = {**(task.metadata_ or {}), pm.BRIEF: text}
+                    rating = written.data.get("complexity")
+                    if rating in claude_models.COMPLEXITIES:  # picks the developer's model
+                        metadata[claude_models.COMPLEXITY] = rating
+                    rated = f", задача {claude_models.LABELS[rating]}" if rating in claude_models.LABELS else ""
+                    await log("info", f"📝 ТЗ готово{rated}, ${written.cost_usd:.2f}", details=text)
                     task = await store.update(task_id, metadata_=metadata) or task
                 else:  # the brief helps the developer but is not required
                     await log(
@@ -216,11 +220,10 @@ async def _requeue_rate_limited(
     )
 
 
-def _developer(ctx: WorkerContext, task: Task, project, cwd: str) -> ClaudeRunner:
+async def _developer(ctx: WorkerContext, task: Task, project, cwd: str) -> ClaudeRunner:
     return ClaudeRunner(
         cwd,
-        model=task.model or project.model or ctx.settings.model,
-        effort=task.effort or project.effort or ctx.settings.effort,
+        **await ctx.claude("developer", task, project),
         timeout=ctx.settings.claude_timeout,
         env=ctx.env(),
         system_prompt_append=prompts.SYSTEM,
@@ -228,7 +231,7 @@ def _developer(ctx: WorkerContext, task: Task, project, cwd: str) -> ClaudeRunne
 
 
 async def _run_agent(ctx, task, project, repo, deps, fix, existing, cwd, log, cancelled, main=None) -> ClaudeResult:
-    runner = _developer(ctx, task, project, cwd)
+    runner = await _developer(ctx, task, project, cwd)
     if fix and existing and task.session_id:
         await log("info", f"🧠 Resuming session for {fix.get('kind')} fix")
         result = await runner.run(
@@ -247,7 +250,7 @@ async def _run_agent(ctx, task, project, repo, deps, fix, existing, cwd, log, ca
         prompt = prompts.initial(task, project, repo, deps, main)
         if fix and fix.get("details"):
             prompt += "\n\n## Notes from the previous attempt\n" + fix["details"]
-    await log("info", "🧠 Agent started")
+    await log("info", f"🧠 Agent started: {runner.model or 'CLI default'} · {runner.effort or 'default effort'}")
     return await runner.run(prompt, on_log=log, should_cancel=cancelled)
 
 
@@ -275,7 +278,8 @@ async def _review(ctx, task, project, fix, cwd, log, cancelled, result: ClaudeRe
         )
         if not found:
             return result
-        fixed = await _developer(ctx, task, project, cwd).run(
+        developer = await _developer(ctx, task, project, cwd)
+        fixed = await developer.run(
             prompts.review_fix(reviewer.describe(found), main),
             resume=result.session_id,
             on_log=log,

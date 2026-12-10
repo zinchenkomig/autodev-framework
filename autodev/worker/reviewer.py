@@ -61,8 +61,7 @@ async def review(
     """One look at the branch; *done* is the developer's summary, *earlier* the previous look's findings."""
     runner = ClaudeRunner(
         cwd,
-        model=task.model or project.model or ctx.settings.model,
-        effort=task.effort or project.effort or ctx.settings.effort,
+        **await ctx.claude("reviewer", task, project),
         timeout=ctx.settings.claude_timeout,
         env=ctx.env(),
         system_prompt_append=prompts.REVIEW_SYSTEM,

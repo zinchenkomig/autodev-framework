@@ -141,7 +141,8 @@ async def accept(ctx: WorkerContext, task_id: uuid.UUID) -> None:
         checkout = root / "code"
         await clone_stage(project, checkout, ctx.env())
         walk = prompts.newcomer_walk(main, children, project, sys.executable, str(shots))
-        result = await _runner(ctx, main, project, checkout, WALK_SCHEMA).run(walk, on_log=log)
+        walker = await _runner(ctx, main, project, checkout, WALK_SCHEMA)
+        result = await walker.run(walk, on_log=log)
         if result.ok:
             goals = _goals(result.data.get("goals"))
             reached = f"дошёл до цели в {sum(g['reached'] for g in goals)} из {len(goals)}" if goals else "целей нет"
@@ -150,9 +151,8 @@ async def accept(ctx: WorkerContext, task_id: uuid.UUID) -> None:
                 f"🕵️ Без инструкции: {reached}, ${result.cost_usd:.2f} — теперь по плану проверки",
                 details="\n\n".join(_goal_text(g) for g in goals) or None,
             )
-            result = await _runner(ctx, main, project, checkout, SCHEMA).run(
-                prompts.acceptance(main, children), resume=result.session_id, on_log=log
-            )
+            tester = await _runner(ctx, main, project, checkout, SCHEMA)
+            result = await tester.run(prompts.acceptance(main, children), resume=result.session_id, on_log=log)
         if result.rate_limited:
             await ctx.pause(result.rate_limited_until)
             await log("warning", f"⏸ Лимит Claude, продолжу в {result.rate_limited_until:%H:%M} UTC")
@@ -171,12 +171,11 @@ async def accept(ctx: WorkerContext, task_id: uuid.UUID) -> None:
         shutil.rmtree(root, ignore_errors=True)
 
 
-def _runner(ctx: WorkerContext, main: Task, project: Project, checkout: Path, schema: dict) -> ClaudeRunner:
+async def _runner(ctx: WorkerContext, main: Task, project: Project, checkout: Path, schema: dict) -> ClaudeRunner:
     """A step of the test: both run in *checkout*, so the second resumes the first one's session."""
     return ClaudeRunner(
         str(checkout),
-        model=main.model or project.model or ctx.settings.model,
-        effort=main.effort or project.effort or ctx.settings.effort,
+        **await ctx.claude("pm", main, project),
         timeout=ctx.settings.claude_timeout,
         env=ctx.env(),
         system_prompt_append=prompts.ACCEPT_SYSTEM,

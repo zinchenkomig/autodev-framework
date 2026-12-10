@@ -108,8 +108,7 @@ async def answer(ctx: WorkerContext, chat_id: uuid.UUID) -> None:
         cwd = await checkout(ctx, chat_id, topic.project)
         runner = ClaudeRunner(
             cwd,
-            model=(topic.project.model if topic.project else None) or ctx.settings.model,
-            effort=(topic.project.effort if topic.project else None) or ctx.settings.effort,
+            **await ctx.claude("chat", project=topic.project),
             timeout=ctx.settings.chat_timeout,
             env=ctx.env(),
             system_prompt_append=prompts.CHAT_SYSTEM + "\n" + subject.instructions(),

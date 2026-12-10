@@ -45,11 +45,12 @@ class FakeRunner:
     behaviour = None
     result = ClaudeResult(ok=True, summary="Добавил файл", session_id="sess-1", num_turns=2)
 
-    def __init__(self, cwd, **kw) -> None:
+    def __init__(self, cwd, model=None, effort=None, **kw) -> None:
         self.cwd = Path(cwd)
+        self.model, self.effort = model, effort
 
     async def run(self, prompt, *, resume=None, on_log=None, should_cancel=None):
-        FakeRunner.calls.append({"prompt": prompt, "resume": resume, "cwd": self.cwd})
+        FakeRunner.calls.append({"prompt": prompt, "resume": resume, "cwd": self.cwd, "model": self.model})
         if FakeRunner.behaviour:
             FakeRunner.behaviour(self.cwd)
         return FakeRunner.result
@@ -368,6 +369,18 @@ async def test_pm_writes_a_brief_the_developer_follows(wired, session_factory) -
     prompt = FakeRunner.calls[0]["prompt"]
     assert "## Product brief from the PM" in prompt and "**Что и зачем** — поиск" in prompt
     assert "Меньше тапов" in prompt
+
+
+async def test_pm_rating_picks_the_developer_model(wired, session_factory) -> None:
+    ctx, _, _ = wired
+    FakePM.result = ClaudeResult(ok=True, summary="", data={"status": "done", "brief": "b", "complexity": "simple"})
+    t = await new_task(session_factory, metadata_={"pm": True})
+    await develop(ctx, t.id, "developer-1")
+
+    t = await reload(session_factory, t.id)
+    assert t.metadata_["complexity"] == "simple"
+    assert FakePM.calls[0]["model"] == "opus"  # the PM's own pick
+    assert FakeRunner.calls[0]["model"] == "sonnet"  # the simple tier
 
 
 async def test_pm_off_fixes_and_qa_skip_the_brief(wired, session_factory) -> None:

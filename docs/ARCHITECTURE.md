@@ -40,6 +40,7 @@
 | `autodev/core/claude.py` | `ClaudeRunner`: one SDK session, log streaming, structured result, rate limits, host guard |
 | `autodev/core/shell.py` | run a command or a script, git credentials |
 | **Rules shared by the API and the worker** | |
+| `autodev/claude_models.py` | each agent role's model and effort; the developer's by the PM's rating of the task |
 | `autodev/pm.py` | the PM: per-task switch, the owner's history, acceptance states |
 | `autodev/scout.py` | the scout: modes, kinds of findings, the stage limit |
 | `autodev/review.py` | the owner's check on stage: test-plan ticks, «verified», plan versions |
@@ -86,8 +87,10 @@
    - first round of a task with the PM on (`autodev/pm.py`, `worker/brief.py`): a read-only PM session
      thinks the owner's request through — meaning, edge cases, where it lives in the UI, labels that
      match behaviour — and writes a brief (`metadata.brief`) from the code, the project's
-     `principles` and the owner's recent follow-ups and chat questions. A failed brief doesn't stop
-     the round. The PM is on by default (`Project.pm`); a task opts out with `metadata.pm = false`
+     `principles` and the owner's recent follow-ups and chat questions. It also rates the task
+     simple / normal / hard (`metadata.complexity`): the developer's model and effort follow the rating
+     (`autodev/claude_models.py`; every role's pick is in the dashboard's settings, the owner's pick on
+     the task or project wins). A failed brief doesn't stop the round. The PM is on by default (`Project.pm`); a task opts out with `metadata.pm = false`
      (obvious tasks, or the owner wants to decide themselves); follow-ups inherit the main task's
      choice; QA fixes skip it
    - one Claude session with the system rules from `worker/prompts.py`. For a change a user sees
