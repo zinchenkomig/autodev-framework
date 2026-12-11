@@ -13,7 +13,7 @@ from autodev.worker import delivery as delivery_mod
 from autodev.worker import qa
 from autodev.worker.context import WorkerContext
 from autodev.worker.delivery import Delivery, advance_release, extract_sha, summarize_checks
-from tests.fakes import FakeGitHub, run
+from tests.fakes import FakeGitHub, refused, run
 
 
 @pytest.fixture(autouse=True)
@@ -28,7 +28,7 @@ def stub_qa(monkeypatch):
 @pytest.fixture(autouse=True)
 def no_notifications(monkeypatch):
     calls = AsyncMock()
-    for name in ("on_stage", "failed", "released", "release_failed"):
+    for name in ("on_stage", "failed", "released", "release_failed", "actions_refused"):
         monkeypatch.setattr(delivery_mod.notify, name, getattr(calls, name))
     return calls
 
@@ -130,6 +130,58 @@ async def test_red_ci_schedules_fix_then_gives_up(session_factory, project, no_n
     t = await reload(session_factory, t.id)
     assert t.status == TaskStatus.FAILED and "Gave up" in t.error
     no_notifications.failed.assert_awaited()
+
+
+async def test_jobs_github_refused_to_start_are_waited_for_not_fixed(
+    session_factory, project, no_notifications
+) -> None:
+    gh = FakeGitHub()
+    gh.add_pr(number=1, head_sha="h1")
+    gh.check_runs["h1"] = [refused(gh, check_id=5, run_id=50)]
+    t = await make_task(session_factory)
+    d = Delivery(ctx(session_factory))
+    await d.check_pr(gh, t)
+    t = await reload(session_factory, t.id)
+    assert t.status == TaskStatus.CI and t.attempts == 0 and "payments" in t.metadata_["actions_refused"]
+    assert (datetime.now(UTC) - t.status_changed_at).total_seconds() < 60  # the CI timeout doesn't run
+    assert gh.rerun == []  # refused just now
+
+    gh.check_runs["h1"] = [refused(gh, check_id=6, run_id=50, minutes_ago=11)]
+    await d.check_pr(gh, t)
+    await d.check_pr(gh, await reload(session_factory, t.id))
+    assert gh.rerun == [50]  # once per attempt
+    no_notifications.actions_refused.assert_awaited_once()
+
+    gh.check_runs["h1"] = [run("test")]
+    await d.check_pr(gh, await reload(session_factory, t.id))
+    t = await reload(session_factory, t.id)
+    assert t.status == TaskStatus.DEPLOYING and "actions_refused" not in t.metadata_
+
+
+async def test_refused_stage_deploy_is_started_again(session_factory, project) -> None:
+    gh = FakeGitHub()
+    gh.workflow_runs = [{"head_sha": "m1", "status": "completed", "conclusion": "failure"}]
+    gh.check_runs["m1"] = [refused(gh, check_id=5, run_id=50, minutes_ago=11)]
+    t = await make_task(session_factory, status=TaskStatus.DEPLOYING, merge_sha="m1")
+    await Delivery(ctx(session_factory)).check_deploy(gh, t)
+    assert (await reload(session_factory, t.id)).status == TaskStatus.DEPLOYING and gh.rerun == [50]
+
+
+async def test_release_waits_for_refused_jobs(session_factory, project, no_notifications) -> None:
+    gh = FakeGitHub()
+    gh.add_pr(number=7, head_sha="r1")
+    gh.check_runs["r1"] = [refused(gh, check_id=5, run_id=50, minutes_ago=11)]
+    rel = Release(
+        project_id="shop", version="v", tasks=[], release_prs=[{"repo": "acme/shop", "pr_number": 7, "pr_url": "u"}]
+    )
+    async with session_factory() as s:
+        s.add(rel)
+        await s.commit()
+    await advance_release(ctx(session_factory), gh, rel.id)
+    async with session_factory() as s:
+        assert (await s.get(Release, rel.id)).status == ReleaseStatus.PENDING
+    assert gh.rerun == [50]
+    no_notifications.release_failed.assert_not_awaited()
 
 
 async def test_conflict_schedules_conflict_fix(session_factory, project) -> None:

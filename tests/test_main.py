@@ -21,3 +21,13 @@ async def test_seed_inserts_missing_and_keeps_existing(session_factory) -> None:
     await seed_projects(session_factory, cfg)
     async with session_factory() as s:
         assert (await s.get(Project, "shop")).name == "Edited in dashboard"
+
+
+def test_bot_token_stays_out_of_the_log() -> None:
+    import logging
+
+    from autodev.main import _SafeFormatter
+
+    url = "https://api.telegram.org/bot123:AA-b_c/sendMessage"
+    record = logging.LogRecord("x", logging.ERROR, "", 0, "failed: %s", (f"error for url '{url}'",), None)
+    assert _SafeFormatter().format(record) == "failed: error for url 'https://api.telegram.org/bot***/sendMessage'"

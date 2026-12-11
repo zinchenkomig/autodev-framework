@@ -204,6 +204,18 @@ def fix(kind: str, details: str, task: Task, project: Project, main: Task | None
     return text
 
 
+def out_of_time(main: Task | None = None) -> str:
+    """Prompt for a session that hit the time limit: wrap up what is there."""
+    text = (
+        "Your session ran out of time; background processes were stopped. Don't start anything new: finish "
+        "what is half-done, run only the quick checks that matter, commit, and return the result. "
+        'If the change can\'t be finished in a few minutes, return status "blocked" and say what is left.'
+    )
+    if main is not None:
+        text += f"\n\nAs before, test_plan is the whole plan of main task #{main.ticket_number}."
+    return text
+
+
 def fix_fresh(
     kind: str, details: str, task: Task, project: Project, repo: dict, deps: list[Task], main: Task | None = None
 ) -> str:

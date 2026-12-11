@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
+
 import httpx
 
 
@@ -17,6 +19,8 @@ class FakeGitHub:
         self.merged: list[tuple[int, str]] = []
         self.merge_error: int | None = None
         self.next_number = 1
+        self.annotations: dict[int, str] = {}  # check run id -> message
+        self.rerun: list[int] = []
 
     async def __aenter__(self):
         return self
@@ -51,6 +55,12 @@ class FakeGitHub:
 
     async def get_check_runs(self, ref, repo=None):
         return self.check_runs.get(ref, [])
+
+    async def get_annotations(self, check_run_id, repo=None):
+        return [{"message": self.annotations[check_run_id]}] if check_run_id in self.annotations else []
+
+    async def rerun_failed_jobs(self, run_id, repo=None):
+        self.rerun.append(run_id)
 
     async def merge_pr(self, number, merge_method="squash", repo=None, commit_title=None):
         if self.merge_error:
@@ -90,4 +100,15 @@ def run(
         "conclusion": conclusion,
         "started_at": started,
         "html_url": f"https://ci/{name}",
+    }
+
+
+def refused(gh: FakeGitHub, check_id: int, run_id: int, minutes_ago: int = 0) -> dict:
+    """A job GitHub Actions refused to start over an unpaid bill."""
+    gh.annotations[check_id] = "The job was not started because recent account payments have failed"
+    return {
+        **run("test", conclusion="failure"),
+        "id": check_id,
+        "details_url": f"https://github.com/acme/shop/actions/runs/{run_id}/job/{check_id}",
+        "completed_at": (datetime.now(UTC) - timedelta(minutes=minutes_ago)).isoformat(),
     }
