@@ -21,6 +21,8 @@ class FakeGitHub:
         self.next_number = 1
         self.annotations: dict[int, str] = {}  # check run id -> message
         self.rerun: list[int] = []
+        self.files: dict[tuple[str, str], list[str]] = {}  # (base, head) -> changed files
+        self.updated: list[tuple[int, str]] = []
 
     async def __aenter__(self):
         return self
@@ -82,7 +84,11 @@ class FakeGitHub:
         self.dispatched = [*getattr(self, "dispatched", []), (repo, workflow, ref)]
 
     async def compare(self, base, head, repo=None):
-        return {"ahead_by": self.ahead_by.get(repo or "", 0), "status": "ahead"}
+        files = [{"filename": f} for f in self.files.get((base, head), [])]
+        return {"ahead_by": self.ahead_by.get(repo or "", 0), "status": "ahead", "files": files}
+
+    async def update_branch(self, number, head_sha, repo=None):
+        self.updated.append((number, head_sha))
 
     async def contains_commit(self, ref, sha, repo=None):
         return ref == sha or (ref, sha) in self.ancestry

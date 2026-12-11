@@ -24,6 +24,7 @@ logger = logging.getLogger(__name__)
 
 FAILED_CONCLUSIONS = {"failure", "timed_out", "action_required", "startup_failure"}
 OK_CONCLUSIONS = {"success", "neutral", "skipped"}
+_MIGRATION = re.compile(r"(^|/)(migrations?|alembic/versions)/")
 _SHA = re.compile(r"\b[0-9a-f]{7,40}\b")
 
 
@@ -51,6 +52,16 @@ def summarize_checks(runs: list[dict]) -> tuple[str, list[dict]]:
     if any(r.get("status") != "completed" for r in latest.values()):
         return "pending", []
     return "passed", []
+
+
+async def migrations_clash(gh: GitHubClient, repo: str, base: str, head: str) -> bool:
+    """Both *head* and, since they split, *base* bring migrations: each is fine alone, but together they may
+    share a number or a parent, and then no later deploy of stage works. Only checks on both can tell."""
+    for ours, theirs in ((base, head), (head, base)):
+        files = (await gh.compare(ours, theirs, repo=repo)).get("files") or []
+        if not any(_MIGRATION.search(f["filename"]) for f in files):
+            return False
+    return True
 
 
 def extract_sha(body: str) -> str | None:
@@ -136,6 +147,9 @@ class Delivery:
             return  # give CI a moment to register its checks
         if pr.get("mergeable") is None:
             return  # GitHub still computing mergeability
+        if task.project and await migrations_clash(gh, task.repo, task.project.base_branch, pr["head"]["sha"]):
+            await self.recheck_with_base(gh, task, pr["head"]["sha"])
+            return
 
         try:
             result = await gh.merge_pr(
@@ -156,6 +170,12 @@ class Delivery:
         await self.merged(
             gh, task, result.get("sha"), f"merged into {task.project.base_branch if task.project else 'base'}"
         )
+
+    async def recheck_with_base(self, gh: GitHubClient, task: Task, head: str) -> None:
+        """Bring the base branch into the PR and wait for its checks again; red ones become a fix round."""
+        await gh.update_branch(task.pr_number, head, repo=task.repo)
+        await self.store.log(task.id, "🔄 На stage появились новые миграции — обновил ветку, проверки идут заново")
+        await self.store.update(task.id, status_changed_at=datetime.now(UTC))
 
     async def merged(self, gh: GitHubClient, task: Task, sha: str | None, reason: str) -> None:
         metadata = dict(task.metadata_ or {})
