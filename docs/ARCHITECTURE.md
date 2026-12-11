@@ -115,6 +115,8 @@
      same Claude session.
    - merge conflict → `kind: "conflict"`. The worker merges the base branch first and Claude
      resolves only if conflicts remain.
+   - green checks, but both the PR and, since it branched off, the base branch bring migrations → the base
+     branch is merged into the PR and its checks run again: two migrations may claim the same place.
    - green checks, or no checks after a grace period → squash-merge.
    - jobs GitHub refused to start (an unpaid bill, the spending limit) look like red checks but aren't:
      the task waits, the owner is told once, and the jobs are started again every 10 minutes

@@ -184,6 +184,24 @@ async def test_release_waits_for_refused_jobs(session_factory, project, no_notif
     no_notifications.release_failed.assert_not_awaited()
 
 
+async def test_new_migrations_on_stage_are_checked_together_with_ours(session_factory, project) -> None:
+    gh = FakeGitHub()
+    gh.add_pr(number=1, head_sha="h1")
+    gh.check_runs["h1"] = [run("test")]
+    gh.files[("stage", "h1")] = ["backend/migrations/versions/b.py", "backend/app.py"]
+    gh.files[("h1", "stage")] = ["backend/migrations/versions/a.py"]
+    t = await make_task(session_factory)
+    d = Delivery(ctx(session_factory))
+    await d.check_pr(gh, t)
+    t = await reload(session_factory, t.id)
+    assert gh.updated == [(1, "h1")] and not gh.merged and t.status == TaskStatus.CI
+    assert (datetime.now(UTC) - t.status_changed_at).total_seconds() < 60  # new checks get their grace period
+
+    gh.files[("h1", "stage")] = ["backend/app.py"]  # no migrations there: merged as usual
+    await d.check_pr(gh, t)
+    assert gh.merged and len(gh.updated) == 1
+
+
 async def test_conflict_schedules_conflict_fix(session_factory, project) -> None:
     gh = FakeGitHub()
     gh.add_pr(number=1, mergeable_state="dirty", mergeable=False)

@@ -115,6 +115,14 @@ class GitHubClient:
         response.raise_for_status()
         return response.json()
 
+    async def update_branch(self, pr_number: int, head_sha: str, repo: str | None = None) -> None:
+        """Merge the base branch into the PR's branch, if its head is still *head_sha*. Checks run anew."""
+        resolved = self._resolve_repo(repo)
+        response = await self._client.put(
+            f"/repos/{resolved}/pulls/{pr_number}/update-branch", json={"expected_head_sha": head_sha}
+        )
+        response.raise_for_status()
+
     # ------------------------------------------------------------------
     # Git refs / branches
     # ------------------------------------------------------------------
@@ -266,7 +274,10 @@ class GitHubClient:
         return prs[0] if prs else None
 
     async def compare(self, base: str, head: str, repo: str | None = None) -> dict:
-        """Compare two refs. ``status`` is ahead / behind / identical / diverged (head relative to base)."""
+        """Compare two refs. ``status`` is ahead / behind / identical / diverged (head relative to base).
+
+        ``files`` are the changes in *head* since it split from *base* (at most 300).
+        """
         resolved = self._resolve_repo(repo)
         response = await self._client.get(f"/repos/{resolved}/compare/{base}...{head}", params={"per_page": 1})
         response.raise_for_status()
