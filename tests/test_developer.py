@@ -6,6 +6,7 @@ import subprocess
 from pathlib import Path
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 
 from autodev.core.claude import ClaudeResult
@@ -282,6 +283,62 @@ async def test_no_changes_fails(wired, session_factory) -> None:
     t = await reload(session_factory, t.id)
     assert t.status == TaskStatus.FAILED and "without committing" in t.error
     assert not gh.prs
+
+
+async def test_follow_up_that_only_changes_the_plan_is_not_a_failure(wired, session_factory) -> None:
+    ctx, gh, _ = wired
+    FakeRunner.behaviour = None
+    main = await new_task(session_factory, status=TaskStatus.ON_STAGE, metadata_={"test_plan": ["Старый шаг"]})
+    child = await new_task(session_factory, parent_id=main.id)
+    FakeRunner.result = ClaudeResult(ok=True, summary="s", session_id="s1", data={"test_plan": ["Новый шаг"]})
+    await develop(ctx, child.id, "developer-1")
+    child = await reload(session_factory, child.id)
+    assert child.status == TaskStatus.DEPLOYING and child.merge_sha is None and not gh.prs
+
+    same = await new_task(session_factory, parent_id=main.id)
+    FakeRunner.result = ClaudeResult(ok=True, summary="s", session_id="s1", data={"test_plan": ["Старый шаг"]})
+    await develop(ctx, same.id, "developer-1")
+    assert (await reload(session_factory, same.id)).status == TaskStatus.FAILED
+
+
+async def test_pr_is_opened_once_github_is_back(wired, session_factory, monkeypatch) -> None:
+    ctx, gh, _ = wired
+    monkeypatch.setattr(dev_mod, "PR_RETRY_SECONDS", (0, 0))
+    create, request = gh.create_pr, httpx.Request("POST", "https://api.github.com/x")
+    down = httpx.HTTPStatusError("down", request=request, response=httpx.Response(500, request=request))
+    answers = [down, httpx.ConnectError("no route")]
+
+    async def flaky(**kw):
+        if answers:
+            raise answers.pop(0)
+        return await create(**kw)
+
+    monkeypatch.setattr(gh, "create_pr", flaky)
+    t = await new_task(session_factory)
+    await develop(ctx, t.id, "developer-1")
+    t = await reload(session_factory, t.id)
+    assert t.status == TaskStatus.CI and t.pr_number == 1, t.error
+
+
+async def test_session_out_of_time_wraps_up(wired, session_factory, monkeypatch) -> None:
+    ctx, _, _ = wired
+    results = [
+        ClaudeResult(ok=False, summary="Timed out after 2700s", session_id="sess-1", timed_out=True),
+        ClaudeResult(ok=True, summary="Готово", session_id="sess-1"),
+    ]
+    original = FakeRunner.run
+
+    async def run(self, prompt, **kw):
+        FakeRunner.behaviour = write_and_commit if len(results) == 1 else None
+        FakeRunner.result = results.pop(0)
+        return await original(self, prompt, **kw)
+
+    monkeypatch.setattr(FakeRunner, "run", run)
+    t = await new_task(session_factory)
+    await develop(ctx, t.id, "developer-1")
+    t = await reload(session_factory, t.id)
+    assert t.status == TaskStatus.CI and t.summary == "Готово", t.error
+    assert FakeRunner.calls[1]["resume"] == "sess-1" and "ran out of time" in FakeRunner.calls[1]["prompt"]
 
 
 async def test_blocked_agent_fails_with_reason(wired, session_factory) -> None:

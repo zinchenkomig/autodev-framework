@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -31,6 +32,8 @@ from claude_agent_sdk import (
     ToolUseBlock,
     query,
 )
+
+from autodev.core import leftovers
 
 logger = logging.getLogger(__name__)
 
@@ -205,6 +208,7 @@ class ClaudeRunner:
         self.system_prompt_append = system_prompt_append
         self.schema = schema or RESULT_SCHEMA
         self.disallowed_tools = disallowed_tools or []
+        self._mark = ""  # this run's processes (leftovers.py)
 
     def options(self, resume: str | None = None) -> ClaudeAgentOptions:
         system_prompt: Any = None
@@ -218,7 +222,7 @@ class ClaudeRunner:
             permission_mode="bypassPermissions",
             system_prompt=system_prompt,
             setting_sources=["project"],  # the repo's CLAUDE.md and .claude/settings.json
-            env={"IS_SANDBOX": "1", **self.env},
+            env={"IS_SANDBOX": "1", **self.env, leftovers.MARK: self._mark},
             output_format={"type": "json_schema", "schema": self.schema},
             hooks={"PreToolUse": [HookMatcher(matcher="Bash", hooks=[_guard_hook])]},
             disallowed_tools=self.disallowed_tools,
@@ -234,6 +238,7 @@ class ClaudeRunner:
         should_cancel: CancelCheck | None = None,
     ) -> ClaudeResult:
         state = _State()
+        self._mark = uuid.uuid4().hex
         consumer = asyncio.create_task(self._consume(prompt, resume, state, on_log))
         watcher = asyncio.create_task(_watch_cancel(should_cancel)) if should_cancel else None
         waiting = {consumer} | ({watcher} if watcher else set())
@@ -244,6 +249,7 @@ class ClaudeRunner:
                 if not t.done():
                     t.cancel()
             await asyncio.gather(*waiting, return_exceptions=True)
+            await leftovers.kill(self._mark)
 
         if consumer not in done:
             if watcher is not None and watcher in done:

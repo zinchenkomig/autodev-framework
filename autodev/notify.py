@@ -112,6 +112,15 @@ async def failed(task: Task, reason: str) -> None:
     await _send(text)
 
 
+async def actions_refused(repo: str, reason: str) -> None:
+    """GitHub Actions doesn't start jobs: only the owner can settle the bill."""
+    await _send(
+        f"💳 GitHub не запускает проверки в <b>{html.escape(repo)}</b>\n\n{html.escape(reason[:500])}\n\n"
+        "Проверьте оплату и лимит: github.com/settings/billing. Задачи подождут: я сам перезапущу проверки, "
+        "когда GitHub снова начнёт их выполнять."
+    )
+
+
 async def blocked(task: Task, reason: str) -> None:
     await _send(f"🤔 {_task_link(task)} — агенту нужна помощь\n\n{html.escape(reason[:1000])}")
 

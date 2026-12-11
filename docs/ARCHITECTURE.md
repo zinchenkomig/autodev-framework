@@ -38,6 +38,7 @@
 | `autodev/core/models.py` | `Project`, `Task` (statuses), `Release`, chats, logs |
 | `autodev/core/config.py` | env `Settings`, `autodev.yaml` schema |
 | `autodev/core/claude.py` | `ClaudeRunner`: one SDK session, log streaming, structured result, rate limits, host guard |
+| `autodev/core/leftovers.py` | kill the servers and databases a session left running |
 | `autodev/core/shell.py` | run a command or a script, git credentials |
 | **Rules shared by the API and the worker** | |
 | `autodev/claude_models.py` | each agent role's model and effort; the developer's by the PM's rating of the task |
@@ -59,6 +60,7 @@
 | `autodev/worker/reviewer.py` | the code reviewer: a read-only session over the branch diff, its findings back to the agent |
 | `autodev/worker/workspace.py` | per-task clone at `$AUTODEV_WORKDIR/tasks/<task id>`; `clone_stage` for read-only agents |
 | `autodev/worker/delivery.py` | CI/merge/stage verification, fix rounds, release merging |
+| `autodev/worker/actions_outage.py` | jobs GitHub refused to start (billing): tell the owner once, start them again |
 | `autodev/worker/qa.py` | stage QA: a headless browser opens the changed pages |
 | `autodev/worker/cluster.py` | why a deploy didn't come up (for projects the cluster deploys) |
 | `autodev/worker/acceptor.py` | the PM tests a main task on stage before the owner is notified |
@@ -97,19 +99,26 @@
      they include the interface rules (`prompts.UI_RULES`: findable without instructions, shallow
      navigation, a way back, one name per thing), shared with the PM, the reviewer and the scout, and
      the agent looks at its own screens in a phone-sized headless browser before it finishes
-   - the session ends with `{status: done|blocked, summary}`
+   - the session ends with `{status: done|blocked, summary}`. Out of time (`AUTODEV_CLAUDE_TIMEOUT`), it is
+     resumed once for 10 minutes to commit what it has
    - code review (`worker/reviewer.py`) on the first round, owner feedback and retries — not on CI or
      conflict fixes: a read-only session with fresh context reads the branch diff against the request
      and the brief — edge cases, completeness, overbuilding, a simpler user flow, naming, tests — and
      returns findings. They go to the developer's session (resumed); then the reviewer looks again, up
      to `AUTODEV_REVIEW_ROUNDS` (2) times. A failed review or fix session doesn't stop the round
    - leftovers are committed; then push and open a PR to the base branch. The summary becomes the PR body.
+     While GitHub answers with errors, opening the PR is tried again for about 8 minutes
+   - a follow-up that changed only the main task's test plan has nothing to merge: it goes straight to
+     `deploying`, and delivery hands its plan over as for any other
 4. **CI**: the delivery loop polls check runs on the PR head.
    - red checks → back to `queued` with `metadata.fix = {kind: "ci"}`. The next round resumes the
      same Claude session.
    - merge conflict → `kind: "conflict"`. The worker merges the base branch first and Claude
      resolves only if conflicts remain.
    - green checks, or no checks after a grace period → squash-merge.
+   - jobs GitHub refused to start (an unpaid bill, the spending limit) look like red checks but aren't:
+     the task waits, the owner is told once, and the jobs are started again every 10 minutes
+     (`worker/actions_outage.py`). The same goes for stage deploys and releases.
    - `AUTODEV_MAX_FIX_ATTEMPTS` caps the fix rounds.
 5. **Deploying**: the change counts as on stage when either
    - the repo's `version_url` reports a commit that contains the merge commit, or

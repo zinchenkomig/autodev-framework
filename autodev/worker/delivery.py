@@ -112,6 +112,9 @@ class Delivery:
         runs = await gh.get_check_runs(pr["head"]["sha"], repo=task.repo)
         state, failed = summarize_checks(runs)
         if state == "failed":
+            if refusal := await self.ctx.outage.reason(gh, task.repo, runs):
+                await self.wait_for_actions(task, refusal)
+                return
             details = "\n".join(
                 f"- {r.get('name')}: {r.get('conclusion')} — {r.get('html_url') or r.get('details_url') or ''}"
                 + (
@@ -157,6 +160,7 @@ class Delivery:
     async def merged(self, gh: GitHubClient, task: Task, sha: str | None, reason: str) -> None:
         metadata = dict(task.metadata_ or {})
         metadata.pop("merge_blocked", None)
+        metadata.pop("actions_refused", None)
         if task.project and await scaffold.build_image(gh, task.repo, task.project.base_branch, self.ctx.settings):
             await self.store.log(task.id, f"🐳 Image build started for {task.project.base_branch}")
         await self.store.transition(
@@ -170,6 +174,16 @@ class Delivery:
         )
         if sha:
             await self.store.patch_metadata(task.root_id, lambda m: m.update({full_diff.PENDING: True}))
+
+    async def wait_for_actions(self, task: Task, reason: str) -> None:
+        """GitHub refuses to run the jobs: the task stays where it is, and its timeout doesn't run meanwhile."""
+        metadata = dict(task.metadata_ or {})
+        if metadata.get("actions_refused") != reason:
+            metadata["actions_refused"] = reason
+            await self.store.log(
+                task.id, "💳 GitHub не запустил проверки — жду и перезапускаю их сам", level="warning", details=reason
+            )
+        await self.store.update(task.id, metadata_=metadata, status_changed_at=datetime.now(UTC))
 
     async def schedule_fix(self, task: Task, kind: str, details: str) -> None:
         if task.attempts >= self.ctx.settings.max_fix_attempts:
@@ -221,6 +235,10 @@ class Delivery:
                 await self.on_stage(task, "stage workflows passed")
                 return
             if verdict == "failed":
+                checks = await gh.get_check_runs(task.merge_sha, repo=task.repo)
+                if refusal := await self.ctx.outage.reason(gh, task.repo, checks):
+                    await self.wait_for_actions(task, refusal)
+                    return
                 await self.fail(task, f"Stage deploy workflow failed for {task.merge_sha[:7]} in {task.repo}")
                 return
             if verdict == "no-workflows":
@@ -244,6 +262,9 @@ class Delivery:
         failure = await self._image_build_failure(gh, task, project.base_branch) or await cluster.diagnose(task.repo)
         if failure is None or not await gh.contains_commit(failure.sha, task.merge_sha, repo=task.repo):
             return False
+        if refusal := await self.ctx.outage.reason(gh, task.repo, await gh.get_check_runs(failure.sha, repo=task.repo)):
+            await self.wait_for_actions(task, refusal)
+            return True
         if task.created_by == "deploy":  # a deploy fix that broke stage again: stop, the owner looks
             await self.fail(task, failure.text)
             return True
@@ -457,8 +478,11 @@ async def advance_release(ctx: WorkerContext, gh: GitHubClient, release_id) -> N
             if pr.get("state") == "closed":
                 problem = f"{entry['pr_url']} was closed"
                 break
-            state, failed = summarize_checks(await gh.get_check_runs(pr["head"]["sha"], repo=entry["repo"]))
+            runs = await gh.get_check_runs(pr["head"]["sha"], repo=entry["repo"])
+            state, failed = summarize_checks(runs)
             if state == "failed":
+                if await ctx.outage.reason(gh, entry["repo"], runs):
+                    continue
                 problem = f"Checks failed on {entry['pr_url']}: " + ", ".join(r.get("name", "") for r in failed)
                 break
             if state == "pending" or pr.get("mergeable") is None:

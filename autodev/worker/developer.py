@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import uuid
 
@@ -16,6 +17,12 @@ from autodev.worker.context import WorkerContext
 from autodev.worker.workspace import Workspace, branch_name
 
 logger = logging.getLogger(__name__)
+
+
+#: Waits between tries to open the PR while GitHub is down: the work is done and pushed, don't lose it.
+PR_RETRY_SECONDS = (5, 30, 60, 120, 300)
+#: A session that hit the time limit gets this long to wrap up.
+WRAP_UP_SECONDS = 10 * 60
 
 
 class TaskFailed(Exception):
@@ -56,6 +63,7 @@ async def develop(ctx: WorkerContext, task_id: uuid.UUID, slot: str) -> None:
         await ws.prepare(base, branch, existing)
 
         need_agent = True
+        main: Task | None = None
         if fix and fix.get("kind") == "conflict" and existing:
             if await ws.merge_base(base):
                 await log("info", f"🔀 Merged {base} without conflicts")
@@ -153,6 +161,18 @@ async def develop(ctx: WorkerContext, task_id: uuid.UUID, slot: str) -> None:
                 raise TaskFailed(f"Merge conflicts left unresolved:\n{unresolved}")
         await ws.commit_leftovers(f"chore: finish #{task.ticket_number} {task.title[:60]}")
         if await ws.commits_ahead(base) == 0:
+            if main is not None and _new_plan(task):
+                # Nothing to merge: delivery passes it on to the main task as if it had landed.
+                await log("info", "🧪 Код менять не пришлось — обновлён только план проверки")
+                await store.transition(
+                    task_id,
+                    TaskStatus.DEPLOYING,
+                    reason="only the test plan changed",
+                    by=slot,
+                    only_from={TaskStatus.IN_PROGRESS},
+                    error=None,
+                )
+                return
             raise TaskFailed("The agent finished without committing any change.\n\n" + (task.summary or ""))
 
         await ws.push(branch)
@@ -202,6 +222,12 @@ def agent_title(value) -> str | None:
     return title[:140] or None
 
 
+def _new_plan(task: Task) -> bool:
+    """The follow-up proposes a plan for its main task other than the one it started from."""
+    proposal = (task.metadata_ or {}).get("root_plan") or {}
+    return bool(proposal.get("plan")) and proposal["plan"] != proposal.get("base")
+
+
 def _strings(value) -> list[str]:
     return [v.strip() for v in value or [] if isinstance(v, str) and v.strip()]
 
@@ -234,11 +260,13 @@ async def _run_agent(ctx, task, project, repo, deps, fix, existing, cwd, log, ca
     runner = await _developer(ctx, task, project, cwd)
     if fix and existing and task.session_id:
         await log("info", f"🧠 Resuming session for {fix.get('kind')} fix")
-        result = await runner.run(
+        result = await _run_in_time(
+            runner,
             prompts.fix(fix.get("kind", ""), fix.get("details", ""), task, project, main),
+            log,
+            cancelled,
+            main,
             resume=task.session_id,
-            on_log=log,
-            should_cancel=cancelled,
         )
         if not result.session_missing:
             return result
@@ -251,7 +279,17 @@ async def _run_agent(ctx, task, project, repo, deps, fix, existing, cwd, log, ca
         if fix and fix.get("details"):
             prompt += "\n\n## Notes from the previous attempt\n" + fix["details"]
     await log("info", f"🧠 Agent started: {runner.model or 'CLI default'} · {runner.effort or 'default effort'}")
-    return await runner.run(prompt, on_log=log, should_cancel=cancelled)
+    return await _run_in_time(runner, prompt, log, cancelled, main)
+
+
+async def _run_in_time(runner: ClaudeRunner, prompt: str, log, cancelled, main, resume=None) -> ClaudeResult:
+    """Run the session; out of time, it gets one short turn to commit what it has instead of losing it all."""
+    result = await runner.run(prompt, resume=resume, on_log=log, should_cancel=cancelled)
+    if not (result.timed_out and result.session_id):
+        return result
+    await log("warning", "⏳ Время вышло — агент завершает начатое")
+    runner.timeout = WRAP_UP_SECONDS
+    return await runner.run(prompts.out_of_time(main), resume=result.session_id, on_log=log, should_cancel=cancelled)
 
 
 async def _review(ctx, task, project, fix, cwd, log, cancelled, result: ClaudeResult, main) -> ClaudeResult:
@@ -315,13 +353,32 @@ async def _ensure_pr(ctx: WorkerContext, task: Task, repo: str, base: str, branc
     if ctx.settings.public_url:
         body += f" · {ctx.settings.public_url.rstrip('/')}/tasks/{task.id}"
     async with ctx.github() as gh:
-        try:
-            pr = await gh.create_pr(title=task.title, head=branch, base=base, body=body, repo=repo)
-        except httpx.HTTPStatusError as exc:
-            if exc.response.status_code != 422:
-                raise
-            pr = await gh.find_open_pr(branch, base, repo)
-            if pr is None:
-                raise TaskFailed(f"Could not open a PR: {exc.response.text[:500]}") from exc
+        for wait in (*PR_RETRY_SECONDS, None):
+            try:
+                pr = await _open_pr(gh, title=task.title, head=branch, base=base, body=body, repo=repo)
+                break
+            except httpx.HTTPError as exc:
+                if wait is None or not _github_down(exc):
+                    raise
+                await ctx.store.log(
+                    task.id, f"🔗 GitHub не открыл PR, повторю через {wait} с", level="warning", details=str(exc)
+                )
+                await asyncio.sleep(wait)
     await ctx.store.log(task.id, f"🔗 PR #{pr['number']}: {pr['html_url']}")
     return pr["number"], pr["html_url"]
+
+
+async def _open_pr(gh, *, title: str, head: str, base: str, body: str, repo: str) -> dict:
+    try:
+        return await gh.create_pr(title=title, head=head, base=base, body=body, repo=repo)
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code != 422:
+            raise
+        pr = await gh.find_open_pr(head, base, repo)  # opened before, or by a try GitHub answered with an error
+        if pr is None:
+            raise TaskFailed(f"Could not open a PR: {exc.response.text[:500]}") from exc
+        return pr
+
+
+def _github_down(exc: httpx.HTTPError) -> bool:
+    return not isinstance(exc, httpx.HTTPStatusError) or exc.response.status_code >= 500

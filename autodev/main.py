@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from pathlib import Path
 
 import uvicorn
@@ -65,8 +66,18 @@ async def run_worker(settings: Settings, session_factory: async_sessionmaker[Asy
     await Worker(WorkerContext(settings=settings, session_factory=session_factory)).run()
 
 
+class _SafeFormatter(logging.Formatter):
+    """Telegram has the bot's token in its URLs, and httpx puts URLs into its errors: keep it out of the journal."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        return re.sub(r"/bot\d+:[\w-]+", "/bot***", super().format(record))
+
+
 def setup_logging() -> None:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s", force=True)
+    handler = logging.StreamHandler()
+    handler.setFormatter(_SafeFormatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+    logging.basicConfig(level=logging.INFO, handlers=[handler], force=True)
+    logging.getLogger("httpx").setLevel(logging.WARNING)  # a line per request drowns everything else
 
 
 async def main() -> None:

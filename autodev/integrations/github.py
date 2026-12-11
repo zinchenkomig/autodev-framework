@@ -241,6 +241,19 @@ class GitHubClient:
         response.raise_for_status()
         return response.json().get("check_runs", [])
 
+    async def get_annotations(self, check_run_id: int, repo: str | None = None) -> list[dict]:
+        """What GitHub or the job itself noted on a check run (``message``, ``annotation_level``)."""
+        resolved = self._resolve_repo(repo)
+        response = await self._client.get(f"/repos/{resolved}/check-runs/{check_run_id}/annotations")
+        response.raise_for_status()
+        return response.json()
+
+    async def rerun_failed_jobs(self, run_id: int, repo: str | None = None) -> None:
+        """Start the failed jobs of a workflow run (and the jobs that depend on them) again."""
+        resolved = self._resolve_repo(repo)
+        response = await self._client.post(f"/repos/{resolved}/actions/runs/{run_id}/rerun-failed-jobs")
+        response.raise_for_status()
+
     async def find_open_pr(self, head: str, base: str, repo: str | None = None) -> dict | None:
         """Return the open PR from branch *head* into *base*, if any."""
         resolved = self._resolve_repo(repo)

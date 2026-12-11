@@ -12,6 +12,7 @@ from autodev.core.config import Settings
 from autodev.core.models import PAUSED_UNTIL_SETTING, Project, Setting, Task
 from autodev.core.shell import git_env
 from autodev.integrations.github import GitHubClient
+from autodev.worker.actions_outage import ActionsOutage
 from autodev.worker.store import Store
 
 
@@ -20,6 +21,7 @@ class WorkerContext:
     settings: Settings
     session_factory: async_sessionmaker[AsyncSession]
     store: Store = field(init=False)
+    outage: ActionsOutage = field(default_factory=ActionsOutage)
     # Set when Claude reports the subscription limit; slots wait until then.
     paused_until: datetime | None = None
 
