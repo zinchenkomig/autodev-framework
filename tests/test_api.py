@@ -251,6 +251,13 @@ async def test_cancel_and_retry(client, project, session_factory) -> None:
     assert [x["to_status"] for x in transitions] == ["cancelled", "queued"]
 
 
+async def test_retry_after_merge_checks_stage_again(client, project, session_factory) -> None:
+    t = (await client.post("/api/tasks/", json={"title": "x"})).json()
+    await set_status(session_factory, t["id"], TaskStatus.FAILED, error="Stage deploy failed", merge_sha="m1")
+    r = (await client.post(f"/api/tasks/{t['id']}/retry")).json()
+    assert r["status"] == "deploying" and r["error"] is None and r["pending_fix"] is None
+
+
 async def test_feedback_before_merge_reopens_pr(client, project, session_factory) -> None:
     t = (await client.post("/api/tasks/", json={"title": "x"})).json()
     await set_status(session_factory, t["id"], TaskStatus.CI, pr_number=5, branch="autodev/1-x")

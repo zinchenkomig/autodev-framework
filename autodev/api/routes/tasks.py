@@ -388,6 +388,10 @@ async def retry_task(task_id: str, session: Annotated[AsyncSession, Depends(get_
     task = await load_task(session, task_id, lock=True)
     if task.status not in (TaskStatus.FAILED, TaskStatus.CANCELLED):
         raise HTTPException(409, f"Can't retry a task in {task.status}")
+    if task.merge_sha:
+        # Already merged, only its stage deploy failed: nothing to develop, look at stage again.
+        move(session, task, TaskStatus.DEPLOYING, "retry", error=None)
+        return await respond_one(session, task)
     metadata = dict(task.metadata_ or {})
     if task.error:
         # Keep the reason so the agent knows what went wrong last time.

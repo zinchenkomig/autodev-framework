@@ -158,6 +158,7 @@
 
 - **Cancel**: allowed in queued, in_progress or ci. A running Claude session is stopped within ~5 s.
 - **Retry**: allowed in failed or cancelled. The previous error is passed to the agent.
+  A task that is merged already (its stage deploy failed) goes back to `deploying`: stage is checked again.
 - **Feedback**:
   - before merge — another round on the same PR
   - after merge — a follow-up task that depends on the original
