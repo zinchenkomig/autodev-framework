@@ -59,3 +59,29 @@ async def test_check_stage_real_browser(site) -> None:
     assert any("boom" in p for p in broken.problems)
     assert missing.problems == ["HTTP 404"]
     assert not result.ok
+
+
+async def test_a_network_blip_on_the_host_is_tried_again(monkeypatch) -> None:
+    monkeypatch.setattr(qa.asyncio, "sleep", lambda s: _noop())
+
+    class Page:
+        calls = 0
+
+        async def goto(self, url, **kw):
+            Page.calls += 1
+            if Page.calls < 3:
+                raise RuntimeError(f"Page.goto: net::ERR_NETWORK_CHANGED at {url}")
+            return "response"
+
+    assert await qa._goto(Page(), "https://stage") == "response" and Page.calls == 3
+
+    class Down(Page):
+        async def goto(self, url, **kw):
+            raise RuntimeError("Page.goto: net::ERR_NAME_NOT_RESOLVED")
+
+    with pytest.raises(RuntimeError, match="NAME_NOT_RESOLVED"):
+        await qa._goto(Down(), "https://stage")  # a real failure is reported at once
+
+
+async def _noop() -> None:
+    return None

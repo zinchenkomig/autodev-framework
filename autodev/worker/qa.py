@@ -8,6 +8,7 @@ them the check is skipped, never failed.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import dataclass, field
 from urllib.parse import urljoin
@@ -16,6 +17,10 @@ logger = logging.getLogger(__name__)
 
 MAX_PAGES = 4
 PAGE_TIMEOUT_MS = 30_000
+#: Errors of the host's network, not of stage: a pod starting on this node (CI runners, agents' containers)
+#: adds an interface and Chromium aborts the load. Tried again, they pass.
+_BLIPS = ("net::ERR_NETWORK_CHANGED", "net::ERR_CONNECTION_RESET", "net::ERR_CONNECTION_CLOSED")
+_TRIES = 3
 
 
 @dataclass
@@ -84,7 +89,7 @@ async def _check_page(context, url: str) -> PageResult:
     page.on("pageerror", lambda exc: errors.append(f"JS error: {str(exc).splitlines()[0][:300]}"))
     result = PageResult(url=url, status=None)
     try:
-        response = await page.goto(url, wait_until="load", timeout=PAGE_TIMEOUT_MS)
+        response = await _goto(page, url)
         try:
             await page.wait_for_load_state("networkidle", timeout=5_000)
         except Exception:
@@ -99,3 +104,13 @@ async def _check_page(context, url: str) -> PageResult:
         result.problems.extend(errors)
         await page.close()
     return result
+
+
+async def _goto(page, url: str):
+    for attempt in range(1, _TRIES + 1):
+        try:
+            return await page.goto(url, wait_until="load", timeout=PAGE_TIMEOUT_MS)
+        except Exception as exc:
+            if attempt == _TRIES or not any(blip in str(exc) for blip in _BLIPS):
+                raise
+            await asyncio.sleep(2 * attempt)
