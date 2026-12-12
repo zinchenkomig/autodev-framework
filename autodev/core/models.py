@@ -309,7 +309,9 @@ class Release(Base):
     version: Mapped[str] = mapped_column(String(50), nullable=False)
     status: Mapped[str] = mapped_column(String(30), nullable=False, default=ReleaseStatus.PENDING)
     tasks: Mapped[list[uuid.UUID]] = mapped_column(ARRAY(PG_UUID(as_uuid=True)), nullable=False, default=list)
-    release_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    release_notes: Mapped[str | None] = mapped_column(Text, nullable=True)  # the tasks, one per line
+    # Its big changes for a person, written by autodev/worker/changelog.py ("": couldn't be written).
+    changelog: Mapped[str | None] = mapped_column(Text, nullable=True)
     # [{"repo": "owner/name", "pr_number": 1, "pr_url": "...", "merged": false}]
     release_prs: Mapped[list[dict] | None] = mapped_column(JSONB(), nullable=True, default=list)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)

@@ -23,6 +23,7 @@ import { useParams } from 'next/navigation'
 import { useState } from 'react'
 import { AutopilotCard } from '@/components/AutopilotCard'
 import { ProjectChatSheet } from '@/components/Chat'
+import { Markdown } from '@/components/Markdown'
 import { ScoutCard } from '@/components/ScoutCard'
 import { useShell } from '@/components/Shell'
 import { TaskCard } from '@/components/TaskCard'
@@ -264,6 +265,7 @@ function ReleaseRow({ release, project, onOpen }: { release: Release; project: P
         ))}
       </div>
       {release.error && <ErrorNote error={release.error} />}
+      {release.changelog && <Markdown text={release.changelog} className="text-sm" />}
       {release.release_notes && (
         <details className="text-xs text-muted">
           <summary className="cursor-pointer py-1">

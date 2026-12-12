@@ -749,3 +749,33 @@ def _chat_line(message) -> str:
     if message.quote:
         text = f"[about: «{message.quote}»]\n{text}"
     return f"Owner: {text}"
+
+
+def changelog(release, project: Project | None, tasks: list[Task]) -> str:
+    """The prompt of a release's changelog (autodev/worker/changelog.py)."""
+    children: dict = {}
+    for t in tasks:
+        if t.parent_id:
+            children.setdefault(t.parent_id, []).append(t)
+    lines = [
+        f"Write the changelog of release {release.version}"
+        + (f" of «{project.name}»" if project else "")
+        + ": what changed for a person who uses the product, so they can tell this version from others.",
+        "",
+        "- Russian, Markdown, 3-7 bullets: «- **Что изменилось** — одной фразой, что это даёт». Biggest first.",
+        "- Group tasks that are one change. Small fixes go into one last bullet («Мелкие исправления: …»).",
+        "- Plain words from the interface, no task numbers, file names, endpoints or internals.",
+        "- Only what the tasks below say; don't invent.",
+    ]
+    if project and project.idea:
+        lines += ["", "## The product", project.idea.strip()[:1500]]
+    lines += ["", "## Tasks in this release"]
+    for t in tasks:
+        if t.parent_id and any(t.parent_id == m.id for m in tasks):
+            continue
+        lines.append(f"### {t.title}")
+        if t.summary:
+            lines.append(t.summary.strip()[:800])
+        for c in children.get(t.id, []):
+            lines.append(f"- follow-up: {c.title}" + (f" — {c.summary.strip()[:300]}" if c.summary else ""))
+    return "\n".join(lines)

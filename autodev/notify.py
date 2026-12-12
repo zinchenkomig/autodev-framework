@@ -126,7 +126,10 @@ async def blocked(task: Task, reason: str) -> None:
 
 
 async def released(release: Release, project: Project, tasks: list[Task]) -> None:
-    lines = "\n".join(f"• {html.escape(f'#{t.ticket_number} {t.title}')}" for t in tasks[:30])
+    if release.changelog:
+        lines = _markdown(release.changelog[:2500])
+    else:
+        lines = "\n".join(f"• {html.escape(f'#{t.ticket_number} {t.title}')}" for t in tasks[:30])
     text = f"🚀 <b>{html.escape(project.name)}</b> {html.escape(release.version)} в проде\n\n{lines}"
     if release.created_by == "autopilot":
         text += (

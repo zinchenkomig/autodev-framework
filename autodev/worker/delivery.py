@@ -17,13 +17,15 @@ from sqlalchemy import String, cast, select
 from autodev import autopilot, notify, pm, review, scaffold, scout, versions
 from autodev.core.models import OPEN_STATUSES, Project, Release, ReleaseStatus, Task, TaskArtifact, TaskStatus
 from autodev.integrations.github import GitHubClient
-from autodev.worker import acceptor, cluster, full_diff, qa
+from autodev.worker import acceptor, changelog, cluster, full_diff, qa
 from autodev.worker.context import WorkerContext
 
 logger = logging.getLogger(__name__)
 
 FAILED_CONCLUSIONS = {"failure", "timed_out", "action_required", "startup_failure"}
 OK_CONCLUSIONS = {"success", "neutral", "skipped"}
+#: How long a release waits for its changelog (autodev/worker/changelog.py) before it goes out without.
+CHANGELOG_WAIT = 10 * 60
 _MIGRATION = re.compile(r"(^|/)(migrations?|alembic/versions)/")
 _SHA = re.compile(r"\b[0-9a-f]{7,40}\b")
 
@@ -507,6 +509,8 @@ async def advance_release(ctx: WorkerContext, gh: GitHubClient, release_id) -> N
                 break
             if state == "pending" or pr.get("mergeable") is None:
                 continue
+            if release.changelog is None and release.tasks and _age(release.created_at) < CHANGELOG_WAIT:
+                continue  # the owner's message about the release carries it
             try:
                 # A merge commit, not squash: squashing stage into main would make
                 # every later stage→main PR conflict.
@@ -527,6 +531,7 @@ async def advance_release(ctx: WorkerContext, gh: GitHubClient, release_id) -> N
             release.production_deployed_at = datetime.now(UTC)
             try:
                 await versions.tag(gh, release)
+                await changelog.publish(gh, release)
             except httpx.HTTPError as exc:  # the release is out anyway; «Открыть» tags it later
                 logger.warning("release %s: tagging failed: %s", release.version, exc)
         stopped = False

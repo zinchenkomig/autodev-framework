@@ -67,6 +67,7 @@
 | `autodev/worker/scout.py` | the scout's pass over a project |
 | `autodev/worker/autopilot.py` | the autopilot's turn in the scout loop: start the release of a ready batch |
 | `autodev/worker/planner.py` | rebuild a main task's test plan from the task, its follow-ups and stage |
+| `autodev/worker/changelog.py` | a release's changelog: its big changes, for the versions list, Telegram and the GitHub release |
 | `autodev/worker/full_diff.py` | one GitHub compare for a task with its follow-ups |
 | `autodev/worker/chat.py` | chat slots: one read-only Claude turn per owner message |
 | `autodev/worker/store.py` | DB helpers of the loops: log, transitions, metadata, screenshots |
@@ -233,6 +234,10 @@ The owner lets autodev ship on its own (`autodev/autopilot.py`, `autodev/worker/
 
 Every deployed release (the owner's or the autopilot's) is tagged `v<version>` with dots as dashes on the prod
 merge commit (`autodev/versions.py`; `Release.tag`, `Release.sha`). On the project page «Версии» lists them.
+Each release gets a changelog (`worker/changelog.py`, `Release.changelog`): a PM session without tools turns the
+titles and summaries of its tasks into 3-7 big changes. It starts with the release, which waits for it up to
+`CHANGELOG_WAIT` (10 min) so the owner's message carries it, and becomes the GitHub release of the tag. Releases
+from before it get one, newest first.
 «Открыть» (`POST /api/projects/{id}/preview {"release_id"}`) force-moves the branch `preview` of the project's
 repo to that commit (a release from before tags is tagged then) and starts its image build; `Project.preview`
 = `{version, sha, at}`. Only for repos the cluster deploys (`scaffold.deployed`): hetzner-gitops runs branch
