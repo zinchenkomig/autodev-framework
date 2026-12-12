@@ -70,3 +70,25 @@ async def test_accepted_says_what_the_pm_found(sent) -> None:
     await notify.accepted(task(acceptance=left), None)
     text = sent.await_args.args[0]
     assert text.startswith("⚠️") and "после 2 доработок" in text and "• Иконка ±" in text
+
+
+async def test_with_the_autopilot_on_only_releases_are_announced(sent) -> None:
+    from autodev.core.models import Project, Release
+
+    project = Project(id="shop", name="Shop", repos=[], autopilot=3)
+    t = task(test_plan=["Открой /users"])
+    t.project = project
+    await notify.on_stage(t, project)
+    await notify.accepted(t, project)
+    await notify.failed(t, "boom")
+    await notify.blocked(t, "нужен ключ")
+    await notify.scouted(project, [t], "нашёл")
+    assert sent.await_count == 0
+
+    release = Release(version="2026.12.12-1", created_by="autopilot", changelog="- **Поиск** — по имени")
+    await notify.released(release, project, [t])
+    assert sent.await_count == 1 and "<b>Поиск</b> — по имени" in sent.await_args.args[0]
+
+    project.autopilot = 0
+    await notify.failed(t, "boom")
+    assert sent.await_count == 2

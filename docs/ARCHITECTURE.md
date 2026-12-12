@@ -230,6 +230,12 @@ The owner lets autodev ship on its own (`autodev/autopilot.py`, `autodev/worker/
 - **Resources**: Claude's rate limit pauses every loop (`WorkerContext.pause`), so the autopilot goes on exactly
   while there is subscription left.
 
+## Notifications
+
+`autodev/notify.py` sends the owner's Telegram messages. While a project's autopilot is on, its task messages
+(on stage, the PM's verdict, failed, blocked, the scout's batch) are not sent: the owner hears about each
+release with its changelog, and about whatever stops the autopilot (a failed release, a GitHub billing stop).
+
 ## Versions
 
 Every deployed release (the owner's or the autopilot's) is tagged `v<version>` with dots as dashes on the prod

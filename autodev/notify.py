@@ -1,4 +1,9 @@
-"""Owner notifications (Telegram). Never raise: a failed notification must not break the pipeline."""
+"""Owner notifications (Telegram). Never raise: a failed notification must not break the pipeline.
+
+While a project's autopilot is on, its tasks go to prod without the owner, so their messages
+(on stage, the PM's verdict, failed, blocked, what the scout took) stay quiet: the owner hears
+about each release, with its changelog, and about whatever stops the autopilot.
+"""
 
 from __future__ import annotations
 
@@ -27,6 +32,10 @@ async def _send(text: str, photo: bytes | None = None, reply_markup: dict | None
         logger.exception("notification failed")
 
 
+def _quiet(project: Project | None) -> bool:
+    return project is not None and project.autopilot > 0
+
+
 def _markdown(text: str) -> str:
     """The agent's light Markdown as Telegram HTML: **bold** and `code`, the rest escaped."""
     text = html.escape(text)
@@ -44,6 +53,8 @@ async def on_stage(
     task: Task, project: Project | None, qa=None, screenshot: bytes | None = None, main: Task | None = None
 ) -> None:
     """*main*: the main task of a follow-up/part — the owner checks that one, by its (updated) plan."""
+    if _quiet(project or task.project):
+        return
     broken = qa is not None and not qa.ok
     text = f"{'⚠️' if broken else '✅'} {_task_link(task)} на stage"
     if main is not None:
@@ -68,6 +79,8 @@ async def accepted(main: Task, project: Project | None, screenshot: bytes | None
     """The PM finished with *main* on stage: the owner's turn, with what the PM found."""
     from autodev import pm
 
+    if _quiet(project or main.project):
+        return
     result = pm.acceptance(main) or {}
     state = result.get("state")
     head = {pm.ACCEPTED: "✅", pm.CONCERNS: "⚠️"}.get(state, "✅")
@@ -90,6 +103,8 @@ async def accepted(main: Task, project: Project | None, screenshot: bytes | None
 
 async def scouted(project: Project, tasks: list[Task], summary: str) -> None:
     """The scout sent *tasks* straight to the queue."""
+    if _quiet(project):
+        return
     text = f"🔭 Скаут взял в работу: <b>{html.escape(project.name)}</b>"
     if summary:
         text += f"\n\n{html.escape(summary[:500])}"
@@ -106,6 +121,8 @@ async def proposals(project: Project, tasks: list[Task], summary: str) -> None:
 
 
 async def failed(task: Task, reason: str) -> None:
+    if _quiet(task.project):
+        return
     text = f"❌ {_task_link(task)}\n\n<pre>{html.escape(reason[:800])}</pre>"
     if task.pr_url:
         text += f'\n<a href="{html.escape(task.pr_url)}">PR</a>'
@@ -122,6 +139,8 @@ async def actions_refused(repo: str, reason: str) -> None:
 
 
 async def blocked(task: Task, reason: str) -> None:
+    if _quiet(task.project):
+        return
     await _send(f"🤔 {_task_link(task)} — агенту нужна помощь\n\n{html.escape(reason[:1000])}")
 
 
