@@ -144,7 +144,8 @@ async def test_drain_file_stops_new_claims(session_factory, project, tmp_path, m
 async def test_stop_lets_running_task_finish(session_factory, project, monkeypatch) -> None:
     from autodev.worker import loop as loop_mod
 
-    w = Worker(WorkerContext(settings=Settings(AUTODEV_POLL_INTERVAL=0.01), session_factory=session_factory))
+    settings = Settings(AUTODEV_POLL_INTERVAL=0.01, AUTODEV_DRAIN_FILE="/nonexistent/drain")  # not the host's
+    w = Worker(WorkerContext(settings=settings, session_factory=session_factory))
     started, release = asyncio.Event(), asyncio.Event()
     finished: list = []
 
