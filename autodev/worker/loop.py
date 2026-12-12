@@ -181,7 +181,7 @@ class Worker:
 
     async def changelog_loop(self) -> None:
         """The big changes of each release, for the owner to tell versions apart."""
-        await self._one_at_a_time(changelog.AGENT, changelog.next_request, changelog.write)
+        await self._one_at_a_time(changelog.AGENT, changelog.next_request, changelog.write, tasks=False)
 
     async def acceptance_loop(self) -> None:
         """The PM accepts main tasks on stage before the owner is called."""
@@ -197,9 +197,9 @@ class Worker:
 
         await self._one_at_a_time(scout.AGENT, next_run, scout.run)
 
-    async def _one_at_a_time(self, agent: str, next_item, run) -> None:
-        """An agent beside the developer slots: takes what *next_item* returns (a task or project id)
-        and runs it, one at a time. Paused with the developers."""
+    async def _one_at_a_time(self, agent: str, next_item, run, *, tasks: bool = True) -> None:
+        """An agent beside the developer slots: takes what *next_item* returns (a task or project id,
+        or, with *tasks* off, any other id) and runs it, one at a time. Paused with the developers."""
         while not self.stopping.is_set():
             try:
                 runnable = not self.ctx.paused() and not self.draining() and await self.developers_enabled()
@@ -207,7 +207,8 @@ class Worker:
                 if item is None:
                     await self._sleep(self.ctx.settings.poll_interval)
                     continue
-                await self._agent_status(agent, AgentStatus.WORKING, item if isinstance(item, uuid.UUID) else None)
+                current = item if tasks and isinstance(item, uuid.UUID) else None  # the agent row points at tasks
+                await self._agent_status(agent, AgentStatus.WORKING, current)
                 try:
                     await run(self.ctx, item)
                 finally:
