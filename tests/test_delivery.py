@@ -316,6 +316,7 @@ async def test_release_merges_with_merge_commit_and_releases_tasks(session_facto
     gh.check_runs["r1"] = [run("test")]
     t = await make_task(session_factory, status=TaskStatus.ON_STAGE)
     rel = Release(
+        changelog="- **Поиск** — по имени",
         project_id="shop",
         version="2026.01.01-1",
         tasks=[t.id],
@@ -330,6 +331,29 @@ async def test_release_merges_with_merge_commit_and_releases_tasks(session_facto
         assert (await s.get(Release, rel.id)).status == ReleaseStatus.DEPLOYED
     assert (await reload(session_factory, t.id)).status == TaskStatus.RELEASED
     no_notifications.released.assert_awaited()
+
+
+async def test_release_waits_a_little_for_its_changelog(session_factory, project, no_notifications) -> None:
+    gh = FakeGitHub()
+    gh.add_pr(number=7, head_sha="r1")
+    gh.check_runs["r1"] = [run("test")]
+    t = await make_task(session_factory, status=TaskStatus.ON_STAGE)
+    rel = Release(
+        project_id="shop",
+        version="v",
+        tasks=[t.id],
+        release_prs=[{"repo": "acme/shop", "pr_number": 7, "pr_url": "u", "merged": False}],
+    )
+    async with session_factory() as s:
+        s.add(rel)
+        await s.commit()
+    await advance_release(ctx(session_factory), gh, rel.id)
+    assert not gh.merged
+    async with session_factory() as s:
+        (await s.get(Release, rel.id)).changelog = "- **Поиск** — по имени"
+        await s.commit()
+    await advance_release(ctx(session_factory), gh, rel.id)
+    assert gh.merged == [(7, "merge")]
 
 
 async def test_release_fails_on_red_checks(session_factory, project, no_notifications) -> None:

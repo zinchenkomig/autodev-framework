@@ -31,6 +31,7 @@ class ReleaseResponse(BaseModel):
     status: str
     tasks: list[str]
     release_notes: str | None
+    changelog: str | None  # the big changes, Markdown; None while it is being written
     release_prs: list[ReleasePR]
     error: str | None
     created_by: str | None  # dashboard | telegram | autopilot
@@ -48,6 +49,7 @@ def release_to_response(release: Release) -> ReleaseResponse:
         status=release.status,
         tasks=[str(t) for t in release.tasks or []],
         release_notes=release.release_notes,
+        changelog=release.changelog,
         release_prs=[ReleasePR(**p) for p in release.release_prs or []],
         error=release.error,
         created_by=release.created_by,

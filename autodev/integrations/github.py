@@ -177,6 +177,16 @@ class GitHubClient:
             if exc.response.status_code != 422 or "already exists" not in exc.response.text:
                 raise
 
+    async def create_release(self, tag: str, name: str, body: str, repo: str | None = None) -> None:
+        """A GitHub release on an existing tag; one already there is left as it is."""
+        resolved = self._resolve_repo(repo)
+        response = await self._client.post(
+            f"/repos/{resolved}/releases", json={"tag_name": tag, "name": name, "body": body}
+        )
+        if response.status_code == 422 and "already_exists" in response.text:
+            return
+        response.raise_for_status()
+
     async def force_branch(self, branch: str, sha: str, repo: str | None = None) -> None:
         """Point *branch* at *sha*, creating it if needed and dropping whatever it pointed at."""
         resolved = self._resolve_repo(repo)

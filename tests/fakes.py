@@ -77,6 +77,9 @@ class FakeGitHub:
     async def create_tag(self, tag, sha, repo=None):
         self.tags = {**getattr(self, "tags", {}), tag: (repo, sha)}
 
+    async def create_release(self, tag, name, body, repo=None):
+        self.releases = [*getattr(self, "releases", []), (repo, tag, body)]
+
     async def force_branch(self, branch, sha, repo=None):
         self.branches = {**getattr(self, "branches", {}), branch: (repo, sha)}
 

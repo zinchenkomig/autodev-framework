@@ -20,7 +20,7 @@ from autodev.core.models import (
     TaskStatus,
     TaskTransition,
 )
-from autodev.worker import acceptor, autopilot, chat, full_diff, planner, scout
+from autodev.worker import acceptor, autopilot, changelog, chat, full_diff, planner, scout
 from autodev.worker.context import WorkerContext
 from autodev.worker.delivery import Delivery
 from autodev.worker.developer import develop
@@ -71,6 +71,7 @@ class Worker:
             *(self.chat_loop() for _ in range(max(1, self.ctx.settings.chat_slots))),
             self.delivery_loop(),
             self.planner_loop(),
+            self.changelog_loop(),
             self.acceptance_loop(),
             self.scout_loop(),
             self.full_diff_loop(),
@@ -105,6 +106,7 @@ class Worker:
                 *((s, "developer") for s in slots),
                 ("delivery", "delivery"),
                 (planner.AGENT, "planner"),
+                (changelog.AGENT, "changelog"),
                 (acceptor.AGENT, "pm"),
                 (scout.AGENT, "scout"),
             ]:
@@ -176,6 +178,10 @@ class Worker:
     async def planner_loop(self) -> None:
         """Test-plan refreshes the owner asked for."""
         await self._one_at_a_time(planner.AGENT, planner.next_request, planner.refresh_plan)
+
+    async def changelog_loop(self) -> None:
+        """The big changes of each release, for the owner to tell versions apart."""
+        await self._one_at_a_time(changelog.AGENT, changelog.next_request, changelog.write)
 
     async def acceptance_loop(self) -> None:
         """The PM accepts main tasks on stage before the owner is called."""

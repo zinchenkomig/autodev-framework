@@ -155,6 +155,8 @@ export interface Release {
   status: 'pending' | 'deployed' | 'failed'
   tasks: string[]
   release_notes: string | null
+  /** Its big changes (Markdown); null while being written, "" if it couldn't be. */
+  changelog: string | null
   release_prs: { repo: string; pr_number: number; pr_url: string; merged: boolean }[]
   error: string | null
   created_by: string | null // dashboard | telegram | autopilot
