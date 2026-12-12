@@ -167,3 +167,26 @@ async def test_stop_lets_running_task_finish(session_factory, project, monkeypat
     async with session_factory() as s:
         statuses = sorted((await s.execute(select(Task.status))).scalars())
     assert statuses.count(TaskStatus.QUEUED) == 1
+
+
+async def test_changelog_agent_runs_on_a_release_not_a_task(session_factory, tmp_path) -> None:
+    import uuid
+
+    from autodev.worker import changelog
+
+    w = Worker(
+        WorkerContext(settings=Settings(AUTODEV_DRAIN_FILE=str(tmp_path / "drain")), session_factory=session_factory)
+    )
+    await w.register_agents(["developer-1"])
+    release_id, ran = uuid.uuid4(), []
+
+    async def next_item(ctx):
+        return None if ran else release_id
+
+    async def run(ctx, item):
+        async with session_factory() as s:
+            ran.append((await s.get(Agent, changelog.AGENT)).status)
+        w.stop()
+
+    await w._one_at_a_time(changelog.AGENT, next_item, run, tasks=False)
+    assert ran == ["working"]
