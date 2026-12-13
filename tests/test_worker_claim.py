@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import select
 
 from autodev.core.config import Settings
-from autodev.core.models import Agent, Task, TaskStatus
+from autodev.core.models import Agent, Chat, ChatState, Task, TaskStatus
 from autodev.worker.context import WorkerContext
 from autodev.worker.loop import Worker
 from tests.conftest import make_project
@@ -226,3 +226,36 @@ async def test_slot_releases_task_when_round_crashes(session_factory, project, m
     monkeypatch.setattr(loop_mod, "develop", crash)
     await asyncio.wait_for(w.slot_loop("s1"), timeout=10)
     assert await w.requeue_orphans("lost") == [t.id]
+
+
+async def test_stale_working_agent_goes_idle(session_factory, project) -> None:
+    """An agent row left working by a crash would make autodev-update wait for it forever."""
+    w = worker(session_factory)
+    await add(
+        session_factory,
+        Agent(id="pm", role="pm", status="working"),
+        Agent(id="scout", role="scout", status="idle"),
+        Agent(id="s1", role="developer", status="idle"),
+    )
+    held = task("running")
+    await add(session_factory, held)
+    assert await w.claim("s1") == held.id
+    await w._agent_status("s1", "working", held.id)
+
+    await w.requeue_orphans("lost")
+    async with session_factory() as s:
+        assert (await s.get(Agent, "pm")).status == "idle"
+        assert (await s.get(Agent, "s1")).status == "working"
+
+
+async def test_orphan_chat_stops_but_answered_one_stays(session_factory, project) -> None:
+    w = worker(session_factory)
+    lost = Chat(subject="task", title="lost", state=ChatState.ANSWERING, metadata_={})
+    live = Chat(subject="task", title="live", state=ChatState.ANSWERING, metadata_={})
+    await add(session_factory, lost, live)
+    w._answering.add(live.id)
+
+    assert await w.release_orphan_chats() == [lost.id]
+    async with session_factory() as s:
+        assert (await s.get(Chat, lost.id)).state == ChatState.IDLE
+        assert (await s.get(Chat, live.id)).state == ChatState.ANSWERING

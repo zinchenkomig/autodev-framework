@@ -53,7 +53,7 @@
 | `autodev/secrets.py` | project secrets, sealed into the repo's `deploy/secrets.yaml` |
 | `autodev/notify.py` | Telegram notifications |
 | **Worker** | |
-| `autodev/worker/loop.py` | slots, claiming, requeueing in_progress tasks no slot runs (after a restart or a lost round) |
+| `autodev/worker/loop.py` | slots, claiming; tasks, agent rows and chats left busy with nothing running (restart, lost round) are freed every tick |
 | `autodev/worker/prompts.py` | every agent's system rules and prompts; `UI_RULES` is the one set of interface rules they share |
 | `autodev/worker/developer.py` | one development round: checkout → (PM brief) → agent → code review → commit → push → PR |
 | `autodev/worker/brief.py` | the PM's brief session |
