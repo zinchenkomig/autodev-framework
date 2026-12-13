@@ -215,6 +215,38 @@ async def test_head_moved_by_someone_else_is_judged_after_the_grace_period(sessi
     assert (await reload(session_factory, t.id)).status == TaskStatus.QUEUED
 
 
+async def test_fix_round_that_changed_nothing_reruns_the_checks_instead_of_burning_rounds(
+    session_factory, project, no_notifications
+) -> None:
+    """Task #225: e2e died with its runner, the agent rightly found nothing to fix and pushed no commit,
+    and the same red run then spent the remaining rounds in seconds."""
+    gh = FakeGitHub()
+    gh.add_pr(number=1, head_sha="h1")
+    red = {
+        **run("e2e", conclusion="failure"),
+        "id": 5,
+        "details_url": "https://github.com/acme/shop/actions/runs/50/job/5",
+    }
+    gh.check_runs["h1"] = [red]
+    t = await make_task(session_factory)
+    d = Delivery(ctx(session_factory, AUTODEV_MAX_FIX_ATTEMPTS=3))
+    await d.check_pr(gh, t)
+    t = await reload(session_factory, t.id)
+    assert t.status == TaskStatus.QUEUED and t.attempts == 1 and not gh.rerun  # a real red: a fix round
+
+    async with session_factory() as s:  # the round committed nothing: head is still h1
+        (await s.get(Task, t.id)).status = TaskStatus.CI
+        await s.commit()
+    await d.check_pr(gh, await reload(session_factory, t.id))
+    t = await reload(session_factory, t.id)
+    assert gh.rerun == [50] and t.status == TaskStatus.CI and t.attempts == 1
+
+    gh.check_runs["h1"] = [{**red, "id": 6}, red]  # red again after the rerun: now it is a fix round
+    await d.check_pr(gh, t)
+    t = await reload(session_factory, t.id)
+    assert gh.rerun == [50] and t.status == TaskStatus.QUEUED and t.attempts == 2
+
+
 async def test_new_migrations_on_stage_are_checked_together_with_ours(session_factory, project) -> None:
     gh = FakeGitHub()
     gh.add_pr(number=1, head_sha="h1")
