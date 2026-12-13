@@ -17,6 +17,16 @@ RestartSec=10
 # Claude sessions (AUTODEV_CLAUDE_TIMEOUT, 45 min) before exiting. Whatever is
 # still in progress after the timeout is killed and requeued on the next start.
 KillMode=mixed
+# Agents' sessions run builds, tests and Chromium here. Unbounded, they once took
+# 7.5 GB and, together with CI runners, pushed the 16 GB host (no swap) into
+# minutes of thrashing that froze k3s and failed stage deploys. Keep them inside
+# their own budget: above MemoryHigh the kernel reclaims from this unit only; at
+# MemoryMax it OOM-kills the biggest process here (a test run, a browser) instead
+# of the whole host stalling. OOMPolicy=continue keeps the worker and the other
+# sessions running when that happens.
+MemoryHigh=5G
+MemoryMax=6G
+OOMPolicy=continue
 TimeoutStopSec=50min
 
 [Install]
