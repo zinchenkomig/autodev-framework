@@ -28,6 +28,9 @@ OK_CONCLUSIONS = {"success", "neutral", "skipped"}
 RELEASE_FIX = "release"
 #: How long a release waits for its changelog (autodev/worker/changelog.py) before it goes out without.
 CHANGELOG_WAIT = 10 * 60
+#: Task metadata: the commit the developer last pushed. Right after a push GitHub may still report the
+#: PR's previous head for a while — and that head's red checks are the ones the round just fixed.
+PUSHED_SHA = "pushed_sha"
 _MIGRATION = re.compile(r"(^|/)(migrations?|alembic/versions)/")
 _SHA = re.compile(r"\b[0-9a-f]{7,40}\b")
 
@@ -156,6 +159,13 @@ class Delivery:
         if pr.get("state") == "closed":
             await self.fail(task, f"PR {task.pr_url} was closed without merging")
             return
+        pushed = (task.metadata_ or {}).get(PUSHED_SHA)
+        if (
+            pushed
+            and pr["head"]["sha"] != pushed
+            and _age(task.status_changed_at) < self.ctx.settings.checks_grace_seconds
+        ):
+            return  # GitHub hasn't caught up with our push: its head and checks are the previous round's
         if pr.get("mergeable_state") == "dirty":
             await self.schedule_fix(task, "conflict", "")
             return
@@ -215,7 +225,9 @@ class Delivery:
         """Bring the base branch into the PR and wait for its checks again; red ones become a fix round."""
         await gh.update_branch(task.pr_number, head, repo=task.repo)
         await self.store.log(task.id, "🔄 На stage появились новые миграции — обновил ветку, проверки идут заново")
-        await self.store.update(task.id, status_changed_at=datetime.now(UTC))
+        metadata = dict(task.metadata_ or {})
+        metadata.pop(PUSHED_SHA, None)  # GitHub makes the new head, not us
+        await self.store.update(task.id, status_changed_at=datetime.now(UTC), metadata_=metadata)
 
     async def merged(self, gh: GitHubClient, task: Task, sha: str | None, reason: str) -> None:
         metadata = dict(task.metadata_ or {})

@@ -185,6 +185,36 @@ async def test_release_waits_for_refused_jobs(session_factory, project, no_notif
     no_notifications.release_failed.assert_not_awaited()
 
 
+async def test_fix_push_is_judged_by_its_own_checks_not_the_previous_heads(
+    session_factory, project, no_notifications
+) -> None:
+    """Seconds after a fix round pushes, GitHub may still report the old head with the red checks
+    the round just fixed. That must not count as another failed round (task #225 gave up that way)."""
+    gh = FakeGitHub()
+    gh.add_pr(number=1, head_sha="old")
+    gh.check_runs["old"] = [run("e2e", conclusion="failure")]
+    t = await make_task(
+        session_factory, attempts=3, metadata_={"pushed_sha": "new"}, status_changed_at=datetime.now(UTC)
+    )
+    d = Delivery(ctx(session_factory, AUTODEV_MAX_FIX_ATTEMPTS=3))
+    await d.check_pr(gh, t)
+    assert (await reload(session_factory, t.id)).status == TaskStatus.CI  # waits for GitHub to catch up
+
+    gh.prs[1]["head"]["sha"] = "new"
+    gh.check_runs["new"] = [run("e2e")]
+    await d.check_pr(gh, await reload(session_factory, t.id))
+    assert gh.merged and (await reload(session_factory, t.id)).status == TaskStatus.DEPLOYING
+
+
+async def test_head_moved_by_someone_else_is_judged_after_the_grace_period(session_factory, project) -> None:
+    gh = FakeGitHub()
+    gh.add_pr(number=1, head_sha="theirs")
+    gh.check_runs["theirs"] = [run("test", conclusion="failure")]
+    t = await make_task(session_factory, metadata_={"pushed_sha": "ours"})  # in CI for 10 minutes
+    await Delivery(ctx(session_factory)).check_pr(gh, t)
+    assert (await reload(session_factory, t.id)).status == TaskStatus.QUEUED
+
+
 async def test_new_migrations_on_stage_are_checked_together_with_ours(session_factory, project) -> None:
     gh = FakeGitHub()
     gh.add_pr(number=1, head_sha="h1")

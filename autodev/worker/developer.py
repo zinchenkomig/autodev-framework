@@ -12,7 +12,7 @@ from sqlalchemy import select
 from autodev import claude_models, notify, pm, review
 from autodev.core.claude import ClaudeResult, ClaudeRunner
 from autodev.core.models import Task, TaskStatus
-from autodev.worker import brief, prompts, reviewer
+from autodev.worker import brief, delivery, prompts, reviewer
 from autodev.worker.context import WorkerContext
 from autodev.worker.workspace import Workspace, branch_name
 
@@ -176,11 +176,13 @@ async def develop(ctx: WorkerContext, task_id: uuid.UUID, slot: str) -> None:
             raise TaskFailed("The agent finished without committing any change.\n\n" + (task.summary or ""))
 
         await ws.push(branch)
+        pushed = (await ws.git("rev-parse", "HEAD")).strip()
         await log("info", f"⬆️ Pushed {branch}")
         pr_number, pr_url = await _ensure_pr(ctx, task, repo["name"], base, branch)
 
         metadata = dict(task.metadata_ or {})
         metadata.pop("fix", None)
+        metadata[delivery.PUSHED_SHA] = pushed  # delivery judges only this commit's checks
         moved = await store.transition(
             task_id,
             TaskStatus.CI,
