@@ -15,6 +15,8 @@ from autodev.core.models import (
     MERGED_STATUSES,
     Agent,
     AgentStatus,
+    Chat,
+    ChatState,
     Project,
     Task,
     TaskStatus,
@@ -59,6 +61,11 @@ class Worker:
         self._drain_logged = False
         #: Tasks this process's slots are running; any other in_progress task is an orphan.
         self._held: set[uuid.UUID] = set()
+        #: Agent rows this process has marked working, and chats it is answering. A row the DB shows
+        #: busy but this process isn't running blocks autodev-update (it waits for running sessions).
+        self._working: set[str] = set()
+        self._chat_lock = asyncio.Lock()
+        self._answering: set[uuid.UUID] = set()
 
     async def run(self) -> None:
         slots = [f"developer-{i + 1}" for i in range(max(1, self.ctx.settings.worker_slots))]
@@ -127,11 +134,13 @@ class Worker:
         await self.requeue_orphans("worker restarted")
 
     async def requeue_orphans(self, reason: str) -> list[uuid.UUID]:
-        """In-progress tasks no slot of this process is running go back to the queue.
+        """In-progress tasks no slot of this process is running go back to the queue; agent rows
+        marked working that this process isn't running go idle.
 
         A round whose own failure handling couldn't reach the database (Postgres restarting) leaves
-        its task in_progress; that task counts against the project's ``max_parallel`` and would block
-        the project until the next restart. Runs at start and on every delivery tick.
+        its task in_progress and its agent working; the task counts against the project's
+        ``max_parallel`` and both make autodev-update wait forever. Runs at start and on every
+        delivery tick.
         """
         async with self._claim_lock, self.ctx.session_factory() as session:
             query = select(Task).where(Task.status == TaskStatus.IN_PROGRESS)
@@ -152,16 +161,35 @@ class Worker:
                         triggered_by="worker",
                     )
                 )
-            if orphans:
-                ids = [t.id for t in orphans]
-                stale = await session.execute(select(Agent).where(Agent.current_task_id.in_(ids)))
-                for agent in stale.scalars():
-                    agent.status = AgentStatus.IDLE
-                    agent.current_task_id = None
+            busy = select(Agent).where(Agent.status == AgentStatus.WORKING)
+            if self._working:
+                busy = busy.where(Agent.id.not_in(self._working))
+            for agent in (await session.execute(busy)).scalars():
+                logger.warning("agent %s was marked working with nothing running — idle", agent.id)
+                agent.status = AgentStatus.IDLE
+                agent.current_task_id = None
             await session.commit()
         for task in orphans:
             logger.warning("task #%s was in_progress with no slot running it — back to the queue", task.ticket_number)
         return [t.id for t in orphans]
+
+    async def release_orphan_chats(self) -> list[uuid.UUID]:
+        """Chats shown as being answered that no chat slot is answering stop (the owner can write again).
+
+        Not requeued: a chat whose answer keeps crashing would otherwise run paid sessions forever.
+        """
+        async with self._chat_lock, self.ctx.session_factory() as session:
+            query = select(Chat).where(Chat.state == ChatState.ANSWERING)
+            if self._answering:
+                query = query.where(Chat.id.not_in(self._answering))
+            orphans = list((await session.execute(query)).scalars())
+            for item in orphans:
+                item.state = ChatState.IDLE
+                item.activity = None
+            await session.commit()
+        for item in orphans:
+            logger.warning("chat %s was answering with no slot running it — stopped", item.id)
+        return [c.id for c in orphans]
 
     async def slot_loop(self, name: str) -> None:
         while not self.stopping.is_set():
@@ -247,11 +275,17 @@ class Worker:
         while not self.stopping.is_set():
             try:
                 runnable = not self.ctx.paused() and not self.draining()
-                chat_id = await chat.claim(self.ctx) if runnable else None
+                async with self._chat_lock:
+                    chat_id = await chat.claim(self.ctx) if runnable else None
+                    if chat_id is not None:
+                        self._answering.add(chat_id)
                 if chat_id is None:
                     await self._sleep(CHAT_POLL_SECONDS)
                     continue
-                await chat.answer(self.ctx, chat_id)
+                try:
+                    await chat.answer(self.ctx, chat_id)
+                finally:
+                    self._answering.discard(chat_id)
             except Exception:
                 logger.exception("chat slot crashed — continuing")
                 await self._sleep(5)
@@ -271,6 +305,10 @@ class Worker:
                 await self.requeue_orphans("no slot was running it (lost after a worker error)")
             except Exception:
                 logger.exception("requeueing orphaned tasks failed")
+            try:
+                await self.release_orphan_chats()
+            except Exception:
+                logger.exception("releasing orphaned chats failed")
             try:
                 await self._heartbeat()
             except Exception:
@@ -363,6 +401,10 @@ class Worker:
         return all(s in MERGED_STATUSES for s in statuses)
 
     async def _agent_status(self, agent_id: str, status: AgentStatus, task_id: uuid.UUID | None) -> None:
+        if status == AgentStatus.WORKING:
+            self._working.add(agent_id)
+        else:
+            self._working.discard(agent_id)
         async with self.ctx.session_factory() as session:
             agent = await session.get(Agent, agent_id)
             if agent is not None:
