@@ -159,11 +159,17 @@ async def released(release: Release, project: Project, tasks: list[Task]) -> Non
     await _send(text)
 
 
-async def release_failed(release: Release, project: Project, reason: str, autopilot_stopped: bool = False) -> None:
+async def release_failed(
+    release: Release, project: Project, reason: str, autopilot_stopped: bool = False, fix: Task | None = None
+) -> None:
     text = (
         f"⚠️ Релиз <b>{html.escape(project.name)}</b> {html.escape(release.version)} застрял\n\n"
         f"<pre>{html.escape(reason[:800])}</pre>"
     )
+    if fix is not None:
+        text += f"\n\n🛠 Чиню: {_task_link(fix)}"
+        if _quiet(project):
+            text += " — автопилот выпустит релиз, когда исправление дойдёт до stage."
     if autopilot_stopped:
         text += "\n\n🤖 Автопилот выключен: разберитесь с релизом и включите его снова на странице проекта."
     await _send(text)

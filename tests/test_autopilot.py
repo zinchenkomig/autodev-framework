@@ -225,7 +225,8 @@ async def test_the_owners_release_is_tagged_but_not_counted(ctx, project, sessio
 
 async def test_failed_release_turns_it_off(ctx, project, session_factory, no_notifications):
     await configure(session_factory, autopilot=5)
-    rel = await pending_release(session_factory, ctx.gh, ok=False)
+    rel = await pending_release(session_factory, ctx.gh)
+    ctx.gh.prs[7]["state"] = "closed"  # not something a task can fix
     await advance_release(ctx, ctx.gh, rel.id)
     async with session_factory() as s:
         assert (await s.get(Project, "shop")).autopilot == 0
@@ -310,3 +311,25 @@ async def test_autopilot_endpoint(client, project):
     assert (await client.put("/api/projects/shop", json={**current, "autopilot": 0})).json()["autopilot"] == 50
     assert (await client.put("/api/projects/shop/autopilot", json={"releases": 0})).json()["autopilot"] == 0
     assert (await client.put("/api/projects/shop/autopilot", json={"releases": -1})).status_code == 422
+
+
+async def test_red_checks_on_stage_leave_it_on_with_a_fix(ctx, project, session_factory, no_notifications):
+    await configure(session_factory, autopilot=5)
+    rel = await pending_release(session_factory, ctx.gh, ok=False)
+    await advance_release(ctx, ctx.gh, rel.id)
+    async with session_factory() as s:
+        assert (await s.get(Project, "shop")).autopilot == 5
+        fix = (await s.execute(select(Task).where(Task.created_by == "release"))).scalar_one()
+    assert no_notifications.release_failed.await_args.kwargs["fix"].id == fix.id
+
+
+async def test_after_release_keeps_it_on_only_for_a_fixable_failure(ctx, project, session_factory):
+    await configure(session_factory, autopilot=3)
+    release = Release(
+        project_id="shop", version="v", tasks=[], created_by=autopilot.AUTHOR, status=ReleaseStatus.FAILED
+    )
+    project = await configure(session_factory)
+    autopilot.after_release(project, release, fixable=True)
+    assert project.autopilot == 3
+    autopilot.after_release(project, release)  # a closed PR, a refused merge: the owner looks
+    assert project.autopilot == 0

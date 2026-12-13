@@ -7,8 +7,9 @@ While it is on:
   and doesn't wait the interval between runs: its findings go straight to the developers;
 - once a batch is ready (:func:`ready`) the worker starts the release itself (``created_by="autopilot"``).
   The owner's checks are not waited for: that is what the owner asked for;
-- a release it started that reaches prod counts down; one that fails turns the autopilot off
-  (:func:`after_release`) and the owner hears why.
+- a release it started that reaches prod counts down. One that fails on stage's red checks (after
+  they were run once more) leaves it on: delivery files a task to fix them, and the next release
+  goes once that lands. Any other failure turns it off (:func:`after_release`) and the owner hears why.
 
 Everything stops while the worker is paused — by the owner or by Claude's subscription limit — so
 it goes on exactly while there are resources. Every release becomes a version the owner can open
@@ -66,11 +67,14 @@ async def failed_findings(session: AsyncSession, project_id: str) -> list[Task]:
     return list(rows.scalars())
 
 
-def after_release(project: Project, release: Release) -> None:
-    """Count down a release the autopilot shipped; one that failed switches it off (the caller commits)."""
+def after_release(project: Project, release: Release, fixable: bool = False) -> None:
+    """Count down a release the autopilot shipped; one that failed switches it off (the caller commits).
+
+    *fixable*: it failed on red checks, and a task to fix them is filed: the autopilot carries on.
+    """
     if release.created_by != AUTHOR:
         return
     if release.status == ReleaseStatus.DEPLOYED:
         project.autopilot = max(0, project.autopilot - 1)
-    elif release.status == ReleaseStatus.FAILED:
+    elif release.status == ReleaseStatus.FAILED and not fixable:
         project.autopilot = 0
