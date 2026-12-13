@@ -122,6 +122,9 @@
    - jobs GitHub refused to start (an unpaid bill, the spending limit) look like red checks but aren't:
      the task waits, the owner is told once, and the jobs are started again every 10 minutes
      (`worker/actions_outage.py`). The same goes for stage deploys and releases.
+   - a fix round that pushed no new commit (the agent found no fault: a runner died, a flaky test)
+     gets the failed jobs run once more instead of another round on the same red run; the developer's
+     pushed commit (`pushed_sha`) is what's judged, not a PR head GitHub hasn't updated yet.
    - `AUTODEV_MAX_FIX_ATTEMPTS` caps the fix rounds.
 5. **Deploying**: the change counts as on stage when either
    - the repo's `version_url` reports a commit that contains the merge commit, or

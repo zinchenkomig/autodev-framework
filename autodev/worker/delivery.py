@@ -31,6 +31,8 @@ CHANGELOG_WAIT = 10 * 60
 #: Task metadata: the commit the developer last pushed. Right after a push GitHub may still report the
 #: PR's previous head for a while — and that head's red checks are the ones the round just fixed.
 PUSHED_SHA = "pushed_sha"
+#: Task metadata: the PR head whose red checks the last CI fix round was sent to fix.
+FIX_HEAD = "fix_head"
 _MIGRATION = re.compile(r"(^|/)(migrations?|alembic/versions)/")
 _SHA = re.compile(r"\b[0-9a-f]{7,40}\b")
 
@@ -185,7 +187,16 @@ class Delivery:
                 )
                 for r in failed
             )
-            await self.schedule_fix(task, "ci", "Failing checks:\n" + details)
+            head = pr["head"]["sha"]
+            if (task.metadata_ or {}).get(FIX_HEAD) == head and await self.ctx.outage.second_chance(
+                gh, task.repo, failed
+            ):
+                # The last round committed nothing: the agent found no fault in the code (a runner that
+                # died, a flaky test). The same red run would only burn the next round in seconds.
+                await self.store.log(task.id, "🔁 Агент не нашёл ошибки в коде — перезапускаю упавшие проверки")
+                await self.store.update(task.id, status_changed_at=datetime.now(UTC))
+                return
+            await self.schedule_fix(task, "ci", "Failing checks:\n" + details, head=head)
             return
         if state == "pending":
             if _age(task.status_changed_at) > self.ctx.settings.ci_timeout:
@@ -257,12 +268,14 @@ class Delivery:
             )
         await self.store.update(task.id, metadata_=metadata, status_changed_at=datetime.now(UTC))
 
-    async def schedule_fix(self, task: Task, kind: str, details: str) -> None:
+    async def schedule_fix(self, task: Task, kind: str, details: str, head: str | None = None) -> None:
         if task.attempts >= self.ctx.settings.max_fix_attempts:
             await self.fail(task, f"Gave up after {task.attempts} fix rounds ({kind}).\n{details}")
             return
         metadata = dict(task.metadata_ or {})
         metadata["fix"] = {"kind": kind, "details": details}
+        if head:
+            metadata[FIX_HEAD] = head
         await self.store.transition(
             task.id,
             TaskStatus.QUEUED,
