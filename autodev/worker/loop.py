@@ -57,6 +57,8 @@ class Worker:
         self._claim_lock = asyncio.Lock()
         self.stopping = asyncio.Event()
         self._drain_logged = False
+        #: Tasks this process's slots are running; any other in_progress task is an orphan.
+        self._held: set[uuid.UUID] = set()
 
     async def run(self) -> None:
         slots = [f"developer-{i + 1}" for i in range(max(1, self.ctx.settings.worker_slots))]
@@ -122,9 +124,22 @@ class Worker:
         """Tasks (and chats) left in progress by a previous process go back to the queue."""
         await chat.recover(self.ctx)
         await scout.recover(self.ctx)
-        async with self.ctx.session_factory() as session:
-            rows = await session.execute(select(Task).where(Task.status == TaskStatus.IN_PROGRESS))
-            for task in rows.scalars():
+        await self.requeue_orphans("worker restarted")
+
+    async def requeue_orphans(self, reason: str) -> list[uuid.UUID]:
+        """In-progress tasks no slot of this process is running go back to the queue.
+
+        A round whose own failure handling couldn't reach the database (Postgres restarting) leaves
+        its task in_progress; that task counts against the project's ``max_parallel`` and would block
+        the project until the next restart. Runs at start and on every delivery tick.
+        """
+        async with self._claim_lock, self.ctx.session_factory() as session:
+            query = select(Task).where(Task.status == TaskStatus.IN_PROGRESS)
+            if self._held:
+                query = query.where(Task.id.not_in(self._held))
+            rows = await session.execute(query)
+            orphans = list(rows.scalars())
+            for task in orphans:
                 task.status = TaskStatus.QUEUED
                 task.assigned_to = None
                 task.status_changed_at = datetime.now(UTC)
@@ -133,11 +148,20 @@ class Worker:
                         task_id=task.id,
                         from_status=TaskStatus.IN_PROGRESS,
                         to_status=TaskStatus.QUEUED,
-                        reason="worker restarted",
+                        reason=reason,
                         triggered_by="worker",
                     )
                 )
+            if orphans:
+                ids = [t.id for t in orphans]
+                stale = await session.execute(select(Agent).where(Agent.current_task_id.in_(ids)))
+                for agent in stale.scalars():
+                    agent.status = AgentStatus.IDLE
+                    agent.current_task_id = None
             await session.commit()
+        for task in orphans:
+            logger.warning("task #%s was in_progress with no slot running it — back to the queue", task.ticket_number)
+        return [t.id for t in orphans]
 
     async def slot_loop(self, name: str) -> None:
         while not self.stopping.is_set():
@@ -151,10 +175,11 @@ class Worker:
                 if task_id is None:
                     await self._sleep(self.ctx.settings.poll_interval)
                     continue
-                await self._agent_status(name, AgentStatus.WORKING, task_id)
                 try:
+                    await self._agent_status(name, AgentStatus.WORKING, task_id)
                     await develop(self.ctx, task_id, name)
                 finally:
+                    self._held.discard(task_id)
                     await self._agent_status(name, AgentStatus.IDLE, None)
             except Exception:
                 logger.exception("slot %s crashed — continuing", name)
@@ -243,6 +268,10 @@ class Worker:
             except Exception:
                 logger.exception("sweeping chat checkouts failed")
             try:
+                await self.requeue_orphans("no slot was running it (lost after a worker error)")
+            except Exception:
+                logger.exception("requeueing orphaned tasks failed")
+            try:
                 await self._heartbeat()
             except Exception:
                 logger.exception("heartbeat failed")
@@ -320,6 +349,7 @@ class Worker:
                     )
                 )
                 await session.commit()
+                self._held.add(task.id)  # under the claim lock: requeue_orphans can't see it unheld
                 return task.id
 
             await session.commit()  # persist "no project" failures, release locks

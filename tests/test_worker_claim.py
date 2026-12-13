@@ -191,3 +191,38 @@ async def test_changelog_agent_runs_on_a_release_not_a_task(session_factory, tmp
 
     await w._one_at_a_time(changelog.AGENT, next_item, run, tasks=False)
     assert ran == ["working"]
+
+
+async def test_orphaned_in_progress_task_requeued_while_running(session_factory, project) -> None:
+    """A round whose failure handling lost the DB leaves its task in_progress; it must not block the project."""
+    w = worker(session_factory)
+    held = task("running")
+    await add(session_factory, held)
+    assert await w.claim("s1") == held.id
+    orphan = task("lost", status=TaskStatus.IN_PROGRESS, assigned_to="s2")
+    waiting = task("waiting")
+    await add(session_factory, orphan, waiting)
+    await add(session_factory, Agent(id="s2", role="developer", status="working", current_task_id=orphan.id))
+
+    assert await w.requeue_orphans("lost") == [orphan.id]
+    async with session_factory() as s:
+        assert (await s.get(Task, held.id)).status == TaskStatus.IN_PROGRESS
+        assert (await s.get(Task, orphan.id)).status == TaskStatus.QUEUED
+        agent = await s.get(Agent, "s2")
+        assert agent.current_task_id is None and agent.status == "idle"
+
+
+async def test_slot_releases_task_when_round_crashes(session_factory, project, monkeypatch) -> None:
+    from autodev.worker import loop as loop_mod
+
+    w = Worker(WorkerContext(settings=Settings(AUTODEV_POLL_INTERVAL=0.01), session_factory=session_factory))
+    t = task("crashes")
+    await add(session_factory, t)
+
+    async def crash(ctx, task_id, slot):
+        w.stop()
+        raise ConnectionRefusedError("postgres is restarting")
+
+    monkeypatch.setattr(loop_mod, "develop", crash)
+    await asyncio.wait_for(w.slot_loop("s1"), timeout=10)
+    assert await w.requeue_orphans("lost") == [t.id]
