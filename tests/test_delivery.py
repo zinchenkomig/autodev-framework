@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
 
 import pytest
+from sqlalchemy import select
 
 from autodev.core.config import Settings
 from autodev.core.models import Release, ReleaseStatus, Task, TaskStatus
@@ -356,21 +357,38 @@ async def test_release_waits_a_little_for_its_changelog(session_factory, project
     assert gh.merged == [(7, "merge")]
 
 
-async def test_release_fails_on_red_checks(session_factory, project, no_notifications) -> None:
+async def test_red_release_checks_run_once_more_then_a_fix_is_filed(session_factory, project, no_notifications) -> None:
     gh = FakeGitHub()
     gh.add_pr(number=7, head_sha="r1")
-    gh.check_runs["r1"] = [run("test", conclusion="failure")]
+    red = {
+        **run("test", conclusion="failure"),
+        "id": 5,
+        "details_url": "https://github.com/acme/shop/actions/runs/50/job/5",
+    }
+    gh.check_runs["r1"] = [red]
     rel = Release(
         project_id="shop", version="v", tasks=[], release_prs=[{"repo": "acme/shop", "pr_number": 7, "pr_url": "u"}]
     )
     async with session_factory() as s:
         s.add(rel)
         await s.commit()
-    await advance_release(ctx(session_factory), gh, rel.id)
+    c = ctx(session_factory)
+    await advance_release(c, gh, rel.id)
+    assert gh.rerun == [50]  # a flaky test gets its second run
+    async with session_factory() as s:
+        assert (await s.get(Release, rel.id)).status == ReleaseStatus.PENDING
+
+    gh.check_runs["r1"] = [{**red, "id": 6}, red]  # the second run is red too
+    await advance_release(c, gh, rel.id)
+    await advance_release(c, gh, rel.id)
+    assert gh.rerun == [50]
     async with session_factory() as s:
         r = await s.get(Release, rel.id)
         assert r.status == ReleaseStatus.FAILED and "test" in r.error
+        fixes = list((await s.execute(select(Task).where(Task.created_by == "release"))).scalars())
+    assert len(fixes) == 1 and fixes[0].status == TaskStatus.QUEUED and "https://ci/test" in fixes[0].description
     no_notifications.release_failed.assert_awaited()
+    assert no_notifications.release_failed.await_args.kwargs["fix"].id == fixes[0].id
 
 
 async def test_on_stage_runs_qa_saves_screenshot_and_notifies(

@@ -4,6 +4,9 @@ Such a job ends as a plain ``failure`` seconds after its push, with no steps and
 annotation says what happened. There is nothing to fix in the code, so the delivery loop keeps the
 task (or the release) where it is and this module starts the jobs again every :data:`RETRY_SECONDS`
 until GitHub runs them. The owner hears about it once per outage: only they can pay the bill.
+
+It also gives a release's red checks one more run (:meth:`ActionsOutage.second_chance`): a flaky
+test must not stop a release, and with it the autopilot.
 """
 
 from __future__ import annotations
@@ -31,6 +34,7 @@ class ActionsOutage:
         self._refusals: dict[int, str | None] = {}  # check run id -> GitHub's reason; None: it did run
         self._restarted: set[int] = set()  # check run ids whose jobs were started again (under new ids)
         self._last_seen: datetime | None = None
+        self._second: set[str] = set()  # workflow runs whose failed jobs ran once more (a rerun keeps the id)
 
     async def reason(self, gh: GitHubClient, repo: str, checks: list[dict]) -> str | None:
         """Why GitHub didn't start some of the failed *checks*, or None if they all ran.
@@ -51,6 +55,15 @@ class ActionsOutage:
         await self._tell_owner(repo, reason)
         await self._restart(gh, repo, refused)
         return reason
+
+    async def second_chance(self, gh: GitHubClient, repo: str, failed: list[dict]) -> bool:
+        """Run the failed jobs once more, unless they already had their second run. True if started."""
+        runs = {m.group(1) for c in failed if (m := _RUN_ID.search(c.get("details_url") or c.get("html_url") or ""))}
+        fresh = runs - self._second
+        for run_id in fresh:
+            await gh.rerun_failed_jobs(int(run_id), repo=repo)
+        self._second |= fresh
+        return bool(fresh)
 
     @staticmethod
     async def _refusal(gh: GitHubClient, repo: str, check_id: int) -> str | None:

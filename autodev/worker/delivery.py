@@ -24,6 +24,8 @@ logger = logging.getLogger(__name__)
 
 FAILED_CONCLUSIONS = {"failure", "timed_out", "action_required", "startup_failure"}
 OK_CONCLUSIONS = {"success", "neutral", "skipped"}
+#: ``Task.created_by`` of the task that fixes stage's red checks after a release failed on them.
+RELEASE_FIX = "release"
 #: How long a release waits for its changelog (autodev/worker/changelog.py) before it goes out without.
 CHANGELOG_WAIT = 10 * 60
 _MIGRATION = re.compile(r"(^|/)(migrations?|alembic/versions)/")
@@ -64,6 +66,42 @@ async def migrations_clash(gh: GitHubClient, repo: str, base: str, head: str) ->
         if not any(_MIGRATION.search(f["filename"]) for f in files):
             return False
     return True
+
+
+def _describe_checks(failed: list[dict]) -> str:
+    return "\n".join(
+        f"- {r.get('name')}: {r.get('conclusion')} — {r.get('html_url') or r.get('details_url') or ''}"
+        + (f"\n  {(r.get('output') or {}).get('summary', '')[:500]}" if (r.get("output") or {}).get("summary") else "")
+        for r in failed
+    )
+
+
+async def _fix_release(ctx: WorkerContext, project: Project, release: Release, red: str) -> Task:
+    """Stage's checks are red: a task to fix them on stage; once it lands, the next release can go."""
+    async with ctx.session_factory() as session:
+        open_fix = await session.scalar(
+            select(Task).where(
+                Task.project_id == project.id, Task.created_by == RELEASE_FIX, Task.status.in_(OPEN_STATUSES)
+            )
+        )
+        if open_fix is not None:
+            return open_fix
+        entry = (release.release_prs or [{}])[0]
+        fix = Task(
+            title=f"Релиз {release.version}: красные проверки на stage",
+            description=f"Релиз {release.version} ({entry.get('pr_url', '')}) не ушёл в прод: проверки stage красные, "
+            f"и повторный запуск их не исправил.\n\n{red}\n\nПочини на {project.base_branch} так, чтобы они проходили "
+            "надёжно. Если тест нестабильный, найди причину и сделай его устойчивым, а не ослабляй проверку.",
+            project_id=project.id,
+            repo=entry.get("repo"),
+            priority="high",
+            created_by=RELEASE_FIX,
+            status=TaskStatus.QUEUED,
+        )
+        session.add(fix)
+        await session.commit()
+        await session.refresh(fix)
+        return fix
 
 
 def extract_sha(body: str) -> str | None:
@@ -489,7 +527,7 @@ async def advance_release(ctx: WorkerContext, gh: GitHubClient, release_id) -> N
         project = await session.get(Project, release.project_id) if release.project_id else None
         prs = [dict(p) for p in (release.release_prs or [])]
 
-        problem = None
+        problem = red = None
         for entry in prs:
             if entry.get("merged"):
                 continue
@@ -505,7 +543,10 @@ async def advance_release(ctx: WorkerContext, gh: GitHubClient, release_id) -> N
             if state == "failed":
                 if await ctx.outage.reason(gh, entry["repo"], runs):
                     continue
+                if await ctx.outage.second_chance(gh, entry["repo"], failed):
+                    continue  # a flaky test: its next run decides
                 problem = f"Checks failed on {entry['pr_url']}: " + ", ".join(r.get("name", "") for r in failed)
+                red = _describe_checks(failed)
                 break
             if state == "pending" or pr.get("mergeable") is None:
                 continue
@@ -537,7 +578,7 @@ async def advance_release(ctx: WorkerContext, gh: GitHubClient, release_id) -> N
         stopped = False
         if project is not None:
             was = project.autopilot
-            autopilot.after_release(project, release)
+            autopilot.after_release(project, release, fixable=red is not None)
             stopped = was > 0 and project.autopilot == 0 and release.status == ReleaseStatus.FAILED
             if release.status == ReleaseStatus.DEPLOYED and project.autopilot > 0 and not scout.active(project):
                 scout.request(project)  # the next batch starts now, not after the idle interval
@@ -548,7 +589,8 @@ async def advance_release(ctx: WorkerContext, gh: GitHubClient, release_id) -> N
     if project is None:
         return
     if status == ReleaseStatus.FAILED:
-        await notify.release_failed(release, project, problem or "", autopilot_stopped=stopped)
+        fix = await _fix_release(ctx, project, release, red) if red else None
+        await notify.release_failed(release, project, problem or "", autopilot_stopped=stopped, fix=fix)
     elif status == ReleaseStatus.DEPLOYED:
         released = []
         for task_id in task_ids:

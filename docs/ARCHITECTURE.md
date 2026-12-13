@@ -156,6 +156,9 @@
      make the next stage→main PR conflict.
    - then the tasks become `released`, and the release becomes a version: the tag `v<version>`
      (`v2026-12-09-1`) on the prod merge commit, kept in `Release.tag` / `Release.sha` (see Versions).
+   - red checks are run once more (`ActionsOutage.second_chance`: a flaky test). Red again → the release fails,
+     and a high-priority task (`created_by="release"`) fixes stage's checks; an autopilot release that failed this
+     way leaves the autopilot on, so the next batch goes once the fix lands. Other failures turn it off.
 
 ## Owner actions
 
