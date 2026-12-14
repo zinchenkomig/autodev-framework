@@ -358,6 +358,36 @@ async def test_deploy_timeout(session_factory, project) -> None:
     assert (await reload(session_factory, t.id)).status == TaskStatus.FAILED
 
 
+async def test_deploy_queued_for_a_runner_is_not_a_timeout(session_factory, project) -> None:
+    # #303: the stage workflows waited 19 min for a busy runner; the 20-min deploy limit failed a healthy deploy.
+    gh = FakeGitHub()
+    gh.workflow_runs = [
+        {"head_sha": "m1", "status": "completed", "conclusion": "success"},
+        {"head_sha": "m1", "status": "queued", "conclusion": None},
+    ]
+    t = await make_task(
+        session_factory,
+        status=TaskStatus.DEPLOYING,
+        merge_sha="m1",
+        status_changed_at=datetime.now(UTC) - timedelta(minutes=25),
+    )
+    await Delivery(ctx(session_factory)).check_deploy(gh, t)
+    assert (await reload(session_factory, t.id)).status == TaskStatus.DEPLOYING
+
+
+async def test_deploy_without_runs_times_out(session_factory, project) -> None:
+    gh = FakeGitHub()
+    gh.workflow_runs = [{"head_sha": "m0", "status": "completed", "conclusion": "success"}]
+    t = await make_task(
+        session_factory,
+        status=TaskStatus.DEPLOYING,
+        merge_sha="m1",
+        status_changed_at=datetime.now(UTC) - timedelta(minutes=25),
+    )
+    await Delivery(ctx(session_factory)).check_deploy(gh, t)
+    assert (await reload(session_factory, t.id)).status == TaskStatus.FAILED
+
+
 async def test_deploy_via_version_url(session_factory, monkeypatch) -> None:
     from tests.conftest import make_project
 
