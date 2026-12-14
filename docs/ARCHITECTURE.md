@@ -130,6 +130,9 @@
    - the repo's `version_url` reports a commit that contains the merge commit, or
    - (without `version_url`) every push workflow for that commit, or a newer commit containing it,
      succeeded on the base branch.
+
+   It fails after `AUTODEV_DEPLOY_TIMEOUT` (20 min); while that commit's workflows are still queued
+   or running (a busy shared runner), after `AUTODEV_CI_TIMEOUT` (60 min) instead.
 6. **On stage**: Telegram notification with the stage link and the summary.
    With the PM on for the main task (`autodev/pm.py`, `worker/acceptor.py`), the notification waits:
    once the main task and all its open follow-ups are on stage (and stage QA passed), delivery sets

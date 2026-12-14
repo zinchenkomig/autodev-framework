@@ -307,6 +307,7 @@ class Delivery:
             await self.on_stage(task, "no deploy tracking configured")
             return
 
+        limit = self.ctx.settings.deploy_timeout
         if repo.get("version_url"):
             deployed = await self._deployed_sha(repo["version_url"])
             if deployed and await gh.contains_commit(deployed, task.merge_sha, repo=task.repo):
@@ -329,9 +330,13 @@ class Delivery:
             if verdict == "no-workflows":
                 await self.on_stage(task, "repo has no deploy workflows")
                 return
+            if verdict == "running":
+                # The deploy is alive but may wait in the queue for a busy shared runner:
+                # that is not a stuck deploy, so it gets the CI limit instead of the deploy one.
+                limit = max(limit, self.ctx.settings.ci_timeout)
 
-        if _age(task.status_changed_at) > self.ctx.settings.deploy_timeout:
-            await self.fail(task, f"Change did not reach stage within {self.ctx.settings.deploy_timeout // 60} min")
+        if _age(task.status_changed_at) > limit:
+            await self.fail(task, f"Change did not reach stage within {limit // 60} min")
 
     async def check_cluster(self, gh: GitHubClient, task: Task, project: Project) -> bool:
         """Fix a broken stage deploy forward instead of waiting for the timeout. True if handled.
@@ -399,7 +404,7 @@ class Delivery:
             return None
 
     async def _workflows_verdict(self, gh: GitHubClient, task: Task, base: str) -> str:
-        """deployed / failed / pending / no-workflows, judged by push workflows on the base branch."""
+        """deployed / failed / running / pending / no-workflows, judged by push workflows on the base branch."""
         runs = await gh.list_workflow_runs(task.repo, branch=base, event="push", per_page=50)
         if not runs:
             return "no-workflows" if _age(task.status_changed_at) > 300 else "pending"
@@ -422,6 +427,8 @@ class Delivery:
                     return "deployed"
         if any(r.get("conclusion") in FAILED_CONCLUSIONS for r in own):
             return "failed"
+        if any(r.get("status") != "completed" for r in own):
+            return "running"
         return "pending"
 
     async def on_stage(self, task: Task, reason: str) -> None:
