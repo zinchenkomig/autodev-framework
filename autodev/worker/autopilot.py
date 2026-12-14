@@ -20,6 +20,7 @@ from autodev.worker.context import WorkerContext
 logger = logging.getLogger(__name__)
 
 CANCELLED_REASON = "Автопилот: задача скаута не получилась, релиз ушёл без неё (можно повторить)"
+APPROVED_REASON = "Автопилот: предложение скаута взято в работу"
 
 
 async def tick(ctx: WorkerContext) -> None:
@@ -27,11 +28,26 @@ async def tick(ctx: WorkerContext) -> None:
         rows = await session.execute(select(Project).where(Project.enabled, Project.autopilot > 0))
         projects = list(rows.scalars())
         due = [(p, await autopilot.ready(session, p), await autopilot.stuck(session, p)) for p in projects]
+    for project, _, _ in due:
+        await _adopt_proposals(ctx, project.id)
     for project, ready, stuck in due:
         if ready or stuck:
             await _drop_failed_findings(ctx, project.id)
         if ready:
             await _release(ctx, project.id)
+
+
+async def _adopt_proposals(ctx: WorkerContext, project_id: str) -> None:
+    """Proposals left from before the autopilot: nobody decides them now, yet the scout and the release wait.
+
+    On autopilot the scout files straight to work, so these go the same way.
+    """
+    async with ctx.session_factory() as session:
+        tasks = await autopilot.proposals(session, project_id)
+    for task in tasks:
+        await ctx.store.transition(
+            task.id, TaskStatus.QUEUED, reason=APPROVED_REASON, by=autopilot.AUTHOR, only_from={TaskStatus.PROPOSED}
+        )
 
 
 async def _drop_failed_findings(ctx: WorkerContext, project_id: str) -> None:

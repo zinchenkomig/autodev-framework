@@ -229,7 +229,9 @@ The owner lets autodev ship on its own (`autodev/autopilot.py`, `autodev/worker/
 - **Release**: the scout loop calls `worker/autopilot.tick` before it picks a project, so it pauses with the scout
   (the owner's pause, Claude's limit, a pending update). It cancels the scout's own `failed` tasks (they'd hold the
   limit forever; the reason says so, Retry brings them back) and calls `start_release(..., by="autopilot")`.
-  If only such failed tasks fill the limit, it cancels them and the scout goes on.
+  If only such failed tasks fill the limit, it cancels them and the scout goes on. `proposed` tasks left from
+  before the autopilot are queued first ("Автопилот: предложение скаута взято в работу"): nobody decides them
+  now, and both the scout and `ready` wait while any is there.
 - **After**: `advance_release` counts an autopilot release down once it is deployed and asks the scout for
   the next batch at once; a failed one sets `autopilot = 0` and the Telegram message says the autopilot is off.
   A release that can't even start (nothing new on stage) also switches it off.

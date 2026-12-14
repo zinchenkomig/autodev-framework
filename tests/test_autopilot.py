@@ -333,3 +333,18 @@ async def test_after_release_keeps_it_on_only_for_a_fixable_failure(ctx, project
     assert project.autopilot == 3
     autopilot.after_release(project, release)  # a closed PR, a refused merge: the owner looks
     assert project.autopilot == 0
+
+
+async def test_leftover_proposals_are_taken_into_work(ctx, project, session_factory):
+    # A proposal from before the autopilot: the scout and the release would both wait for it forever.
+    await configure(session_factory, autopilot=3, scout_run=DONE_SOME)
+    await add(session_factory)
+    proposal = await add(session_factory, status=TaskStatus.PROPOSED, created_by=scout.AUTHOR)
+    await worker_autopilot.tick(ctx)
+    async with session_factory() as s:
+        assert (await s.get(Task, proposal.id)).status == TaskStatus.QUEUED
+    await configure(session_factory, autopilot=0)
+    other = await add(session_factory, status=TaskStatus.PROPOSED, created_by=scout.AUTHOR)
+    await worker_autopilot.tick(ctx)
+    async with session_factory() as s:
+        assert (await s.get(Task, other.id)).status == TaskStatus.PROPOSED  # off: the owner decides
