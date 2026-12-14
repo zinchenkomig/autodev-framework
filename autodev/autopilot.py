@@ -4,7 +4,8 @@
 While it is on:
 
 - the scout works as in ``auto`` mode, whatever ``Project.scout`` says (:func:`autodev.scout.mode`),
-  and doesn't wait the interval between runs: its findings go straight to the developers;
+  and doesn't wait the interval between runs: its findings go straight to the developers, and
+  proposals left from before it was on are taken into work too (nobody would decide them);
 - once a batch is ready (:func:`ready`) the worker starts the release itself (``created_by="autopilot"``).
   The owner's checks are not waited for: that is what the owner asked for;
 - a release it started that reaches prod counts down. One that fails on stage's red checks (after
@@ -55,6 +56,12 @@ async def stuck(session: AsyncSession, project: Project) -> bool:
     if project.autopilot <= 0 or not project.enabled or await scout.room(session, project) > 0:
         return False
     return not await scout.count(session, project.id, {*scout.COUNTED})  # all of the load is failed tasks
+
+
+async def proposals(session: AsyncSession, project_id: str) -> list[Task]:
+    """Findings still waiting for the owner's decision, left from before the autopilot was on."""
+    rows = await session.execute(select(Task).where(Task.project_id == project_id, Task.status == TaskStatus.PROPOSED))
+    return list(rows.scalars())
 
 
 async def failed_findings(session: AsyncSession, project_id: str) -> list[Task]:
