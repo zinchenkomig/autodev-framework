@@ -339,7 +339,7 @@ class Delivery:
                 if refusal := await self.ctx.outage.reason(gh, task.repo, checks):
                     await self.wait_for_actions(task, refusal)
                     return
-                await self.fail(task, f"Stage deploy workflow failed for {task.merge_sha[:7]} in {task.repo}")
+                await self.fix_forward(task, await self._failed_workflows(gh, task, project.base_branch))
                 return
             if verdict == "no-workflows":
                 await self.on_stage(task, "repo has no deploy workflows")
@@ -369,9 +369,26 @@ class Delivery:
         if refusal := await self.ctx.outage.reason(gh, task.repo, await gh.get_check_runs(failure.sha, repo=task.repo)):
             await self.wait_for_actions(task, refusal)
             return True
+        await self.fix_forward(task, failure)
+        return True
+
+    async def fix_forward(self, task: Task, failure: cluster.DeployFailure) -> None:
+        """A stage deploy that broke with this task's merge becomes a fix task; this one waits for it.
+
+        The stage stays broken for everyone until someone fixes it, so failing the task alone
+        would leave it broken until the next release trips over it. Waiting ends when the fix
+        lands (its commit carries this change) or the fix fails (then this task fails too).
+        """
+        fix_id = (task.metadata_ or {}).get("deploy_fix")
+        if fix_id:
+            fix = await self.store.get(uuid.UUID(fix_id))
+            if fix is not None and fix.status in OPEN_STATUSES:
+                return
+            await self.fail(task, failure.text)
+            return
         if task.created_by == "deploy":  # a deploy fix that broke stage again: stop, the owner looks
             await self.fail(task, failure.text)
-            return True
+            return
         fix = Task(
             title=f"Stage: деплой упал после #{task.ticket_number}",
             description=failure.text
@@ -396,7 +413,19 @@ class Delivery:
             task.id, f"💥 Деплой на stage упал — исправление #{fix.ticket_number}", level="error", details=failure.text
         )
         await notify.failed(task, f"Деплой на stage упал, исправление #{fix.ticket_number}:\n{failure.text[:500]}")
-        return True
+
+    async def _failed_workflows(self, gh: GitHubClient, task: Task, base: str) -> cluster.DeployFailure:
+        runs = await gh.list_workflow_runs(task.repo, branch=base, event="push", per_page=50)
+        failed = [r for r in runs if r["head_sha"] == task.merge_sha and r.get("conclusion") in FAILED_CONCLUSIONS]
+        lines = [
+            f"- {r.get('name') or r.get('path') or 'workflow'}: {r.get('html_url')} "
+            f"(`gh run view {r.get('id')} --log-failed`)"
+            for r in failed
+        ]
+        return cluster.DeployFailure(
+            sha=task.merge_sha or "",
+            text=f"Stage deploy workflow failed for {(task.merge_sha or '')[:7]} in {task.repo}:\n" + "\n".join(lines),
+        )
 
     async def _image_build_failure(self, gh: GitHubClient, task: Task, branch: str) -> cluster.DeployFailure | None:
         runs = await gh.list_workflow_runs(task.repo, branch=branch, per_page=10)
