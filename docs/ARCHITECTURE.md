@@ -131,6 +131,12 @@
    - (without `version_url`) every push workflow for that commit, or a newer commit containing it,
      succeeded on the base branch.
 
+   A broken stage deploy (a failed deploy workflow, image build, migration or crash-looping app that
+   contains the merge) becomes a high-priority fix task (`created_by="deploy"`) with the failed runs or
+   logs; the task waits in `deploying` until the fix lands (its commit carries the change) and fails only
+   if the fix fails or a deploy fix itself breaks stage. Otherwise stage would stay broken until the next
+   release tripped over it.
+
    It fails after `AUTODEV_DEPLOY_TIMEOUT` (20 min); while that commit's workflows are still queued
    or running (a busy shared runner), after `AUTODEV_CI_TIMEOUT` (60 min) instead.
 6. **On stage**: Telegram notification with the stage link and the summary.

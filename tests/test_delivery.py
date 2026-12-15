@@ -325,10 +325,59 @@ async def test_deploy_via_newer_commit(session_factory, project) -> None:
     assert (await reload(session_factory, t.id)).status == TaskStatus.ON_STAGE
 
 
-async def test_deploy_workflow_failure_fails_task(session_factory, project) -> None:
+async def test_failed_deploy_workflow_becomes_a_fix_task(session_factory, project, no_notifications) -> None:
+    # Stage broken by a merge stays broken for every later task: fix it forward, don't just fail.
+    gh = FakeGitHub()
+    gh.workflow_runs = [
+        {
+            "head_sha": "m1",
+            "status": "completed",
+            "conclusion": "failure",
+            "name": "Deploy Backend to Staging",
+            "html_url": "https://github.com/acme/shop/actions/runs/7",
+            "id": 7,
+        }
+    ]
+    t = await make_task(session_factory, status=TaskStatus.DEPLOYING, merge_sha="m1")
+    d = Delivery(ctx(session_factory))
+    await d.check_deploy(gh, t)
+    t = await reload(session_factory, t.id)
+    assert t.status == TaskStatus.DEPLOYING
+    async with session_factory() as s:
+        from sqlalchemy import select
+
+        fix = (await s.execute(select(Task).where(Task.created_by == "deploy"))).scalar_one()
+    assert "actions/runs/7" in fix.description and "gh run view 7 --log-failed" in fix.description
+    assert t.metadata_["deploy_fix"] == str(fix.id)
+
+    # While the fix is open the task waits and no second fix appears.
+    await d.check_deploy(gh, await reload(session_factory, t.id))
+    async with session_factory() as s:
+        assert len((await s.execute(select(Task).where(Task.created_by == "deploy"))).scalars().all()) == 1
+    assert (await reload(session_factory, t.id)).status == TaskStatus.DEPLOYING
+
+    # The fix's commit deployed green and carries the change: the task is on stage.
+    gh.workflow_runs.insert(0, {"head_sha": "fix1", "status": "completed", "conclusion": "success"})
+    gh.ancestry.add(("fix1", "m1"))
+    await d.check_deploy(gh, await reload(session_factory, t.id))
+    assert (await reload(session_factory, t.id)).status == TaskStatus.ON_STAGE
+
+
+async def test_failed_deploy_workflow_fails_when_its_fix_failed(session_factory, project, no_notifications) -> None:
     gh = FakeGitHub()
     gh.workflow_runs = [{"head_sha": "m1", "status": "completed", "conclusion": "failure"}]
-    t = await make_task(session_factory, status=TaskStatus.DEPLOYING, merge_sha="m1")
+    fix = await make_task(session_factory, status=TaskStatus.FAILED, created_by="deploy")
+    t = await make_task(
+        session_factory, status=TaskStatus.DEPLOYING, merge_sha="m1", metadata_={"deploy_fix": str(fix.id)}
+    )
+    await Delivery(ctx(session_factory)).check_deploy(gh, t)
+    assert (await reload(session_factory, t.id)).status == TaskStatus.FAILED
+
+
+async def test_deploy_fix_that_breaks_stage_again_fails(session_factory, project, no_notifications) -> None:
+    gh = FakeGitHub()
+    gh.workflow_runs = [{"head_sha": "m1", "status": "completed", "conclusion": "failure"}]
+    t = await make_task(session_factory, status=TaskStatus.DEPLOYING, merge_sha="m1", created_by="deploy")
     await Delivery(ctx(session_factory)).check_deploy(gh, t)
     assert (await reload(session_factory, t.id)).status == TaskStatus.FAILED
 
