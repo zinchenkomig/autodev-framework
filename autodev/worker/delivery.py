@@ -28,6 +28,8 @@ OK_CONCLUSIONS = {"success", "neutral", "skipped"}
 RELEASE_FIX = "release"
 #: How long a release waits for its changelog (autodev/worker/changelog.py) before it goes out without.
 CHANGELOG_WAIT = 10 * 60
+#: After a release merges, how long its prod commit may show no checks before nothing is taken to run there.
+PROD_CHECKS_WAIT = 3 * 60
 #: Task metadata: the commit the developer last pushed. Right after a push GitHub may still report the
 #: PR's previous head for a while — and that head's red checks are the ones the round just fixed.
 PUSHED_SHA = "pushed_sha"
@@ -81,8 +83,8 @@ def _describe_checks(failed: list[dict]) -> str:
     )
 
 
-async def _fix_release(ctx: WorkerContext, project: Project, release: Release, red: str) -> Task:
-    """Stage's checks are red: a task to fix them on stage; once it lands, the next release can go."""
+async def _fix_release(ctx: WorkerContext, project: Project, release: Release, red: str, prod: bool = False) -> Task:
+    """Stage's checks (or the prod deploy) are red: a task to fix them on stage; the next release carries it."""
     async with ctx.session_factory() as session:
         open_fix = await session.scalar(
             select(Task).where(
@@ -92,10 +94,22 @@ async def _fix_release(ctx: WorkerContext, project: Project, release: Release, r
         if open_fix is not None:
             return open_fix
         entry = (release.release_prs or [{}])[0]
+        if prod:
+            title = f"Релиз {release.version}: не выкатился на прод"
+            what = (
+                f"Релиз {release.version} ({entry.get('pr_url', '')}) влит в {project.prod_branch}, но проверки "
+                f"или деплой на его коммите красные, и повторный запуск их не исправил: прод может работать на "
+                "старой версии или с несовместимой схемой базы."
+            )
+        else:
+            title = f"Релиз {release.version}: красные проверки на stage"
+            what = (
+                f"Релиз {release.version} ({entry.get('pr_url', '')}) не ушёл в прод: проверки stage красные, "
+                "и повторный запуск их не исправил."
+            )
         fix = Task(
-            title=f"Релиз {release.version}: красные проверки на stage",
-            description=f"Релиз {release.version} ({entry.get('pr_url', '')}) не ушёл в прод: проверки stage красные, "
-            f"и повторный запуск их не исправил.\n\n{red}\n\nПочини на {project.base_branch} так, чтобы они проходили "
+            title=title,
+            description=f"{what}\n\n{red}\n\nПочини на {project.base_branch} так, чтобы они проходили "
             "надёжно. Если тест нестабильный, найди причину и сделай его устойчивым, а не ослабляй проверку.",
             project_id=project.id,
             repo=entry.get("repo"),
@@ -550,6 +564,36 @@ class Delivery:
 # -- releases ---------------------------------------------------------------
 
 
+async def _prod_verdict(ctx: WorkerContext, gh: GitHubClient, prs: list[dict]) -> tuple[bool, str | None, str | None]:
+    """Did the merged release reach prod? (on_prod, problem, red checks for a fix task).
+
+    A merge alone proves nothing: the prod branch's own workflows (build, migrate, deploy) run on the
+    merge commit, and a release whose deploy failed must not be reported as shipped.
+    """
+    for entry in prs:
+        sha = entry.get("sha")
+        if not sha:
+            continue
+        merged_at = datetime.fromisoformat(entry["merged_at"]) if entry.get("merged_at") else None
+        age = _age(merged_at) if merged_at else float("inf")
+        runs = await gh.get_check_runs(sha, repo=entry["repo"])
+        state, failed = summarize_checks(runs)
+        if state == "failed":
+            if await ctx.outage.reason(gh, entry["repo"], runs):
+                return False, None, None
+            if await ctx.outage.second_chance(gh, entry["repo"], failed):
+                return False, None, None
+            names = ", ".join(r.get("name", "") for r in failed)
+            return False, f"Prod deploy of {entry['repo']}@{sha[:7]} failed: {names}", _describe_checks(failed)
+        if state == "pending":
+            if age > ctx.settings.ci_timeout:
+                return False, f"Prod checks of {entry['repo']}@{sha[:7]} still running after {age // 60:.0f} min", None
+            return False, None, None
+        if state == "none" and age < PROD_CHECKS_WAIT:
+            return False, None, None  # GitHub hasn't started the prod workflows yet
+    return True, None, None
+
+
 async def advance_release(ctx: WorkerContext, gh: GitHubClient, release_id) -> None:
     """Merge a pending release's stage→prod PRs once their checks pass."""
     async with ctx.session_factory() as session:
@@ -560,6 +604,7 @@ async def advance_release(ctx: WorkerContext, gh: GitHubClient, release_id) -> N
         prs = [dict(p) for p in (release.release_prs or [])]
 
         problem = red = None
+        prod_red = False
         for entry in prs:
             if entry.get("merged"):
                 continue
@@ -588,18 +633,23 @@ async def advance_release(ctx: WorkerContext, gh: GitHubClient, release_id) -> N
                 # A merge commit, not squash: squashing stage into main would make
                 # every later stage→main PR conflict.
                 merged = await gh.merge_pr(entry["pr_number"], merge_method="merge", repo=entry["repo"])
-                entry.update(merged=True, sha=merged.get("sha"))
+                entry.update(merged=True, sha=merged.get("sha"), merged_at=datetime.now(UTC).isoformat())
                 if project is not None:
                     await scaffold.build_image(gh, entry["repo"], project.prod_branch, ctx.settings)
             except httpx.HTTPStatusError as exc:
                 problem = f"Merge of {entry['pr_url']} refused: {exc.response.text[:300]}"
                 break
 
+        on_prod = False
+        if not problem and all(p.get("merged") for p in prs):
+            on_prod, problem, red = await _prod_verdict(ctx, gh, prs)
+            prod_red = red is not None
+
         release.release_prs = prs
         if problem:
             release.status = ReleaseStatus.FAILED
             release.error = problem
-        elif all(p.get("merged") for p in prs):
+        elif on_prod:
             release.status = ReleaseStatus.DEPLOYED
             release.production_deployed_at = datetime.now(UTC)
             try:
@@ -621,7 +671,7 @@ async def advance_release(ctx: WorkerContext, gh: GitHubClient, release_id) -> N
     if project is None:
         return
     if status == ReleaseStatus.FAILED:
-        fix = await _fix_release(ctx, project, release, red) if red else None
+        fix = await _fix_release(ctx, project, release, red, prod=prod_red) if red else None
         await notify.release_failed(release, project, problem or "", autopilot_stopped=stopped, fix=fix)
     elif status == ReleaseStatus.DEPLOYED:
         released = []

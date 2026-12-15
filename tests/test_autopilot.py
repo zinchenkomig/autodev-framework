@@ -188,6 +188,7 @@ async def test_on_autopilot_the_scout_skips_the_interval(project, session_factor
 async def pending_release(session_factory, gh: FakeGitHub, by: str = autopilot.AUTHOR, ok: bool = True) -> Release:
     gh.add_pr(number=7, head_sha="r1")
     gh.check_runs["r1"] = [run("test", conclusion="success" if ok else "failure")]
+    gh.check_runs["merge7"] = [run("deploy")]  # the prod branch's deploy on the merge commit
     rel = Release(
         project_id="shop",
         version="2026.12.09-2",
