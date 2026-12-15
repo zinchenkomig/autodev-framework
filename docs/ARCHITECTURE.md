@@ -235,6 +235,9 @@ The owner lets autodev ship on its own (`autodev/autopilot.py`, `autodev/worker/
   If only such failed tasks fill the limit, it cancels them and the scout goes on. `proposed` tasks left from
   before the autopilot are queued first ("Автопилот: предложение скаута взято в работу"): nobody decides them
   now, and both the scout and `ready` wait while any is there.
+- **Prod**: after the merge a release stays `pending` until the checks on its prod-branch merge commit
+  (build, migrate, deploy) pass (none within 3 min = nothing to wait for); red after one rerun → `failed` with a
+  «не выкатился на прод» fix task, so a merge is never reported as shipped by itself.
 - **After**: `advance_release` counts an autopilot release down once it is deployed and asks the scout for
   the next batch at once; a failed one sets `autopilot = 0` and the Telegram message says the autopilot is off.
   A release that can't even start (nothing new on stage) also switches it off.

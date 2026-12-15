@@ -407,6 +407,7 @@ async def test_release_merges_with_merge_commit_and_releases_tasks(session_facto
     gh = FakeGitHub()
     gh.add_pr(number=7, head_sha="r1")
     gh.check_runs["r1"] = [run("test")]
+    gh.check_runs["merge7"] = [run("deploy")]
     t = await make_task(session_factory, status=TaskStatus.ON_STAGE)
     rel = Release(
         changelog="- **Поиск** — по имени",
@@ -747,3 +748,82 @@ async def test_pm_on_but_broken_stage_or_no_stage_calls_the_owner(session_factor
     await Delivery(ctx(session_factory)).on_stage(t, "test")
     assert "acceptance" not in (await reload(session_factory, t.id)).metadata_
     no_notifications.on_stage.assert_awaited()
+
+
+async def _merged_release(session_factory, gh: FakeGitHub, task: Task | None = None) -> Release:
+    gh.add_pr(number=7, head_sha="r1")
+    gh.check_runs["r1"] = [run("test")]
+    rel = Release(
+        changelog="- **Поиск**",
+        project_id="shop",
+        version="2026.01.01-1",
+        tasks=[task.id] if task else [],
+        release_prs=[{"repo": "acme/shop", "pr_number": 7, "pr_url": "u", "merged": False}],
+    )
+    async with session_factory() as s:
+        s.add(rel)
+        await s.commit()
+    return rel
+
+
+async def release_status(session_factory, rel) -> Release:
+    async with session_factory() as s:
+        return await s.get(Release, rel.id)
+
+
+async def test_a_merged_release_is_deployed_only_once_prod_checks_pass(session_factory, project, no_notifications):
+    # alerter 2026-12-14: a release counted as shipped on merge while nothing migrated or restarted prod.
+    gh = FakeGitHub()
+    t = await make_task(session_factory, status=TaskStatus.ON_STAGE)
+    rel = await _merged_release(session_factory, gh, t)
+    c = ctx(session_factory)
+    await advance_release(c, gh, rel.id)  # merged; GitHub hasn't started the prod workflows yet
+    assert gh.merged == [(7, "merge")]
+    assert (await release_status(session_factory, rel)).status == ReleaseStatus.PENDING
+
+    gh.check_runs["merge7"] = [run("deploy", status="in_progress", conclusion=None)]
+    await advance_release(c, gh, rel.id)
+    assert (await release_status(session_factory, rel)).status == ReleaseStatus.PENDING
+    assert (await reload(session_factory, t.id)).status == TaskStatus.ON_STAGE
+
+    gh.check_runs["merge7"] = [run("deploy")]
+    await advance_release(c, gh, rel.id)
+    assert (await release_status(session_factory, rel)).status == ReleaseStatus.DEPLOYED
+    assert (await reload(session_factory, t.id)).status == TaskStatus.RELEASED
+
+
+async def test_a_prod_branch_without_checks_is_deployed_after_a_wait(session_factory, project, no_notifications):
+    gh = FakeGitHub()
+    rel = await _merged_release(session_factory, gh)
+    c = ctx(session_factory)
+    await advance_release(c, gh, rel.id)
+    async with session_factory() as s:
+        r = await s.get(Release, rel.id)
+        r.release_prs = [{**r.release_prs[0], "merged_at": (datetime.now(UTC) - timedelta(minutes=5)).isoformat()}]
+        await s.commit()
+    await advance_release(c, gh, rel.id)
+    assert (await release_status(session_factory, rel)).status == ReleaseStatus.DEPLOYED
+
+
+async def test_a_red_prod_deploy_runs_once_more_then_fails_with_a_fix(session_factory, project, no_notifications):
+    gh = FakeGitHub()
+    t = await make_task(session_factory, status=TaskStatus.ON_STAGE)
+    rel = await _merged_release(session_factory, gh, t)
+    red = {
+        **run("migrate", conclusion="failure"),
+        "id": 8,
+        "details_url": "https://github.com/acme/shop/actions/runs/80/job/8",
+    }
+    gh.check_runs["merge7"] = [red]
+    c = ctx(session_factory)
+    await advance_release(c, gh, rel.id)
+    assert gh.rerun == [80]
+    assert (await release_status(session_factory, rel)).status == ReleaseStatus.PENDING
+
+    await advance_release(c, gh, rel.id)
+    r = await release_status(session_factory, rel)
+    assert r.status == ReleaseStatus.FAILED and "Prod deploy" in r.error and "migrate" in r.error
+    assert (await reload(session_factory, t.id)).status == TaskStatus.ON_STAGE  # the next release carries it
+    async with session_factory() as s:
+        fix = (await s.execute(select(Task).where(Task.created_by == "release"))).scalar_one()
+    assert "не выкатился на прод" in fix.title and "migrate" in fix.description
