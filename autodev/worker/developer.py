@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import logging
 import uuid
 
@@ -23,6 +24,10 @@ logger = logging.getLogger(__name__)
 PR_RETRY_SECONDS = (5, 30, 60, 120, 300)
 #: A session that hit the time limit gets this long to wrap up.
 WRAP_UP_SECONDS = 10 * 60
+#: Out of time with work committed, a task gets this many more rounds on its pushed branch.
+MAX_CONTINUATIONS = 2
+#: Task metadata: rounds already continued after running out of time; the branch is pushed, no PR yet.
+CONTINUED = "continued"
 
 
 class TaskFailed(Exception):
@@ -54,7 +59,8 @@ async def develop(ctx: WorkerContext, task_id: uuid.UUID, slot: str) -> None:
 
         fix: dict | None = (task.metadata_ or {}).get("fix")
         branch = task.branch or branch_name(task.ticket_number, task.title)
-        existing = bool(task.branch and task.pr_number)
+        # A round that ran out of time pushed its branch without a PR: the next one goes on from it.
+        existing = bool(task.branch and (task.pr_number or (task.metadata_ or {}).get(CONTINUED)))
         task = await store.update(task_id, branch=branch, repo=repo["name"]) or task
         base = project.base_branch
 
@@ -117,6 +123,8 @@ async def develop(ctx: WorkerContext, task_id: uuid.UUID, slot: str) -> None:
                 f"🧠 Agent finished: {result.num_turns} turns, ${result.cost_usd:.2f}",
                 details=result.summary or None,
             )
+            if result.timed_out and not result.ok and await _continue_later(ctx, task, ws, branch, result, slot, log):
+                return
             if result.blocked:
                 moved = await store.transition(
                     task_id,
@@ -182,6 +190,7 @@ async def develop(ctx: WorkerContext, task_id: uuid.UUID, slot: str) -> None:
 
         metadata = dict(task.metadata_ or {})
         metadata.pop("fix", None)
+        metadata.pop(CONTINUED, None)
         metadata[delivery.PUSHED_SHA] = pushed  # delivery judges only this commit's checks
         moved = await store.transition(
             task_id,
@@ -291,7 +300,35 @@ async def _run_in_time(runner: ClaudeRunner, prompt: str, log, cancelled, main, 
         return result
     await log("warning", "⏳ Время вышло — агент завершает начатое")
     runner.timeout = WRAP_UP_SECONDS
-    return await runner.run(prompts.out_of_time(main), resume=result.session_id, on_log=log, should_cancel=cancelled)
+    wrapped = await runner.run(prompts.out_of_time(main), resume=result.session_id, on_log=log, should_cancel=cancelled)
+    return dataclasses.replace(wrapped, timed_out=True)
+
+
+async def _continue_later(ctx, task: Task, ws: Workspace, branch: str, result: ClaudeResult, slot: str, log) -> bool:
+    """Out of time with work unfinished: push what is committed and queue another round on it.
+
+    The time limit bounds one session, not the task: a big change that needed longer must not lose
+    the work done so far. False when there is nothing to keep or the task has used its rounds.
+    """
+    metadata = dict(task.metadata_ or {})
+    done = int(metadata.get(CONTINUED) or 0)
+    await ws.commit_leftovers(f"wip: #{task.ticket_number} {task.title[:60]}")
+    if done >= MAX_CONTINUATIONS or await ws.commits_ahead(task.project.base_branch) == 0:
+        return False
+    await ws.push(branch)
+    metadata[CONTINUED] = done + 1
+    metadata["fix"] = {"kind": "continue", "details": result.summary or ""}
+    await log("info", f"⏳ Не успел за сессию — работа сохранена в {branch}, продолжу следующим раундом")
+    await ctx.store.transition(
+        task.id,
+        TaskStatus.QUEUED,
+        reason=f"out of time, continues ({done + 1}/{MAX_CONTINUATIONS})",
+        by=slot,
+        only_from={TaskStatus.IN_PROGRESS},
+        session_id=result.session_id or task.session_id,
+        metadata_=metadata,
+    )
+    return True
 
 
 async def _review(ctx, task, project, fix, cwd, log, cancelled, result: ClaudeResult, main) -> ClaudeResult:

@@ -79,6 +79,8 @@ Rules:
   that describe them.
 - Run the project's tests, linters and type checks that are relevant to your change
   and fix what you broke. If a check cannot run here (missing service etc.), say so.
+  Run only the tests near your change (e.g. the e2e specs of the screens you
+  touched); CI runs the whole suite, and a full e2e run here can eat your session.
 - Before finishing, re-read your own diff and fix real problems. An independent
   reviewer checks it after you.
 - Commit your work with a conventional commit message. Do NOT push, do NOT open or

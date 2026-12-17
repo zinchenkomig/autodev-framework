@@ -40,7 +40,7 @@ SCHEMA: dict[str, Any] = {
 }
 
 #: Rounds the reviewer runs on: the task's own work. CI and conflict fixes are narrow repairs.
-REVIEWED_FIXES = frozenset({"feedback", "retry"})
+REVIEWED_FIXES = frozenset({"feedback", "retry", "continue"})
 
 
 def needed(fix: dict | None) -> bool:
