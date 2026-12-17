@@ -574,3 +574,53 @@ async def test_failed_review_fix_keeps_the_change(wired, session_factory, monkey
     t = await reload(session_factory, t.id)
     assert t.status == TaskStatus.CI and t.summary == "Добавил файл"
     assert len(FakeReviewer.calls) == 1
+
+
+async def test_out_of_time_keeps_work_and_continues(wired, session_factory, monkeypatch, remote) -> None:
+    """A big change that outlives its session is pushed and continued, not thrown away (#397)."""
+    ctx, gh, _ = wired
+    timed_out = ClaudeResult(ok=False, summary="Timed out", session_id="sess-1", timed_out=True)
+    blocked = ClaudeResult(ok=False, blocked=True, summary="Осталось поправить e2e", session_id="sess-1")
+    results = [timed_out, blocked]
+    original = FakeRunner.run
+
+    async def run(self, prompt, **kw):
+        FakeRunner.behaviour = write_and_commit if len(results) == 2 else None
+        FakeRunner.result = results.pop(0)
+        return await original(self, prompt, **kw)
+
+    monkeypatch.setattr(FakeRunner, "run", run)
+    t = await new_task(session_factory)
+    await develop(ctx, t.id, "developer-1")
+    t = await reload(session_factory, t.id)
+    assert t.status == TaskStatus.QUEUED, t.error
+    assert t.metadata_[dev_mod.CONTINUED] == 1 and t.metadata_["fix"]["kind"] == "continue"
+    assert "feature.txt" in git("ls-tree", "-r", "--name-only", t.branch, cwd=remote)
+    assert gh.prs == {}
+
+    # The next round goes on from the pushed branch in the same session and opens the PR.
+    monkeypatch.setattr(FakeRunner, "run", original)
+    FakeRunner.behaviour = lambda cwd: (cwd / "more.txt").write_text("rest\n")
+    FakeRunner.result = ClaudeResult(ok=True, summary="Готово", session_id="sess-1")
+    async with session_factory() as s:
+        (await s.get(Task, t.id)).status = TaskStatus.IN_PROGRESS
+        await s.commit()
+    await develop(ctx, t.id, "developer-1")
+    t = await reload(session_factory, t.id)
+    assert t.status == TaskStatus.CI and t.pr_number, t.error
+    assert FakeRunner.calls[-1]["resume"] == "sess-1"
+    files = git("ls-tree", "-r", "--name-only", t.branch, cwd=remote)
+    assert "feature.txt" in files and "more.txt" in files
+    assert dev_mod.CONTINUED not in t.metadata_
+
+
+async def test_out_of_time_gives_up_after_continuations(wired, session_factory) -> None:
+    ctx, _, _ = wired
+    FakeRunner.behaviour = None
+    FakeRunner.result = ClaudeResult(ok=False, summary="Timed out", session_id="sess-1", timed_out=True)
+    t = await new_task(session_factory)
+    async with session_factory() as s:
+        (await s.get(Task, t.id)).metadata_ = {dev_mod.CONTINUED: dev_mod.MAX_CONTINUATIONS}
+        await s.commit()
+    await develop(ctx, t.id, "developer-1")
+    assert (await reload(session_factory, t.id)).status == TaskStatus.FAILED

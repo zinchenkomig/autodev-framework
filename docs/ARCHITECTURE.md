@@ -101,7 +101,9 @@
      navigation, a way back, one name per thing), shared with the PM, the reviewer and the scout, and
      the agent looks at its own screens in a phone-sized headless browser before it finishes
    - the session ends with `{status: done|blocked, summary}`. Out of time (`AUTODEV_CLAUDE_TIMEOUT`), it is
-     resumed once for 10 minutes to commit what it has
+     resumed once for 10 minutes to commit what it has. If it still isn't done, the committed work is
+     pushed to the branch (no PR yet) and the task goes back to `queued` with `metadata.fix = {kind:
+     "continue"}`; the next round goes on from that branch, up to 2 times (`metadata.continued`)
    - code review (`worker/reviewer.py`) on the first round, owner feedback and retries — not on CI or
      conflict fixes: a read-only session with fresh context reads the branch diff against the request
      and the brief — edge cases, completeness, overbuilding, a simpler user flow, naming, tests — and
