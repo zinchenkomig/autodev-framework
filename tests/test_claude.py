@@ -160,6 +160,35 @@ async def test_run_timeout(monkeypatch) -> None:
     assert r.timed_out and not r.ok
 
 
+async def test_run_timeout_wraps_up_in_the_same_session(monkeypatch) -> None:
+    """A limit ends the work, it doesn't throw it away: the session returns what it has (#398)."""
+    calls = []
+
+    async def query(prompt, options):
+        calls.append((prompt, options.resume))
+        if len(calls) == 1:
+            yield AssistantMessage(content=[TextBlock(text="checking")], model="m", session_id="s-1")
+            await asyncio.sleep(5)
+        yield result(structured_output={"status": "done", "summary": "Что успел"})
+
+    monkeypatch.setattr(claude_mod, "query", query)
+    logs = []
+
+    async def log(level, message, details):
+        logs.append(message)
+
+    r = await ClaudeRunner("/tmp", timeout=0.2, wrap_up="hurry").run("x", on_log=log)
+    assert r.ok and r.timed_out and r.summary == "Что успел"
+    assert calls[1] == ("hurry", "s-1")
+    assert any("Время вышло" in m for m in logs)
+
+
+async def test_run_timeout_without_wrap_up(monkeypatch) -> None:
+    monkeypatch.setattr(claude_mod, "query", fake_query([result()], delay=5))
+    r = await ClaudeRunner("/tmp", timeout=0.2, wrap_up=None).run("x")
+    assert r.timed_out and not r.ok
+
+
 async def test_run_cancel(monkeypatch) -> None:
     monkeypatch.setattr(claude_mod, "query", fake_query([result()], delay=30))
     monkeypatch.setattr(claude_mod.asyncio, "sleep", _fast_sleep)

@@ -13,6 +13,7 @@ list of commands that would damage the rest of the machine.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import logging
 import re
 import uuid
@@ -185,8 +186,21 @@ def describe_tool_use(name: str, tool_input: dict) -> str:
     return f"🔧 {name}"
 
 
+#: Said to a session that hit its time limit: one more short turn to return what it has.
+WRAP_UP = (
+    "Your session ran out of time; background processes were stopped. Don't start anything new: return your "
+    "result now from what you have already done, and say in it what you didn't get to."
+)
+#: How long that last turn may take.
+WRAP_UP_SECONDS = 10 * 60
+
+
 class ClaudeRunner:
-    """Runs agent sessions in *cwd*."""
+    """Runs agent sessions in *cwd*.
+
+    A session that hits *timeout* is resumed once with *wrap_up* (``None``: no second turn), so the
+    limit ends the work instead of throwing it away; the result then has ``timed_out`` set.
+    """
 
     def __init__(
         self,
@@ -199,6 +213,7 @@ class ClaudeRunner:
         system_prompt_append: str | None = None,
         schema: dict[str, Any] | None = None,
         disallowed_tools: list[str] | None = None,
+        wrap_up: str | None = WRAP_UP,
     ) -> None:
         self.cwd = cwd
         self.model = model or None
@@ -208,6 +223,7 @@ class ClaudeRunner:
         self.system_prompt_append = system_prompt_append
         self.schema = schema or RESULT_SCHEMA
         self.disallowed_tools = disallowed_tools or []
+        self.wrap_up = wrap_up
         self._mark = ""  # this run's processes (leftovers.py)
 
     def options(self, resume: str | None = None) -> ClaudeAgentOptions:
@@ -237,13 +253,29 @@ class ClaudeRunner:
         on_log: LogCallback | None = None,
         should_cancel: CancelCheck | None = None,
     ) -> ClaudeResult:
+        result = await self._run(prompt, self.timeout, resume, on_log, should_cancel)
+        if not (result.timed_out and result.session_id and self.wrap_up):
+            return result
+        if on_log:
+            await on_log("warning", "⏳ Время вышло — агент завершает начатое", None)
+        wrapped = await self._run(self.wrap_up, WRAP_UP_SECONDS, result.session_id, on_log, should_cancel)
+        return dataclasses.replace(wrapped, timed_out=True)
+
+    async def _run(
+        self,
+        prompt: str,
+        timeout: float,
+        resume: str | None,
+        on_log: LogCallback | None,
+        should_cancel: CancelCheck | None,
+    ) -> ClaudeResult:
         state = _State()
         self._mark = uuid.uuid4().hex
         consumer = asyncio.create_task(self._consume(prompt, resume, state, on_log))
         watcher = asyncio.create_task(_watch_cancel(should_cancel)) if should_cancel else None
         waiting = {consumer} | ({watcher} if watcher else set())
         try:
-            done, _ = await asyncio.wait(waiting, timeout=self.timeout, return_when=asyncio.FIRST_COMPLETED)
+            done, _ = await asyncio.wait(waiting, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
         finally:
             for t in waiting:
                 if not t.done():
@@ -255,7 +287,7 @@ class ClaudeRunner:
             if watcher is not None and watcher in done:
                 return ClaudeResult(ok=False, summary="Cancelled", session_id=state.session_id, cancelled=True)
             return ClaudeResult(
-                ok=False, summary=f"Timed out after {self.timeout}s", session_id=state.session_id, timed_out=True
+                ok=False, summary=f"Timed out after {timeout:g}s", session_id=state.session_id, timed_out=True
             )
         return state.outcome(consumer.exception())
 

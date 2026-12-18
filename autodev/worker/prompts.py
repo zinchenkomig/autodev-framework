@@ -206,6 +206,13 @@ def fix(kind: str, details: str, task: Task, project: Project, main: Task | None
     return text
 
 
+ACCEPT_OUT_OF_TIME = (
+    "Your session ran out of time; background processes were stopped. Don't open anything new: return the "
+    "verdict now from what you have checked. Name in the summary what you didn't get to; if that includes the "
+    'main thing the task changes, the verdict is "unchecked".'
+)
+
+
 def out_of_time(main: Task | None = None) -> str:
     """Prompt for a session that hit the time limit: wrap up what is there."""
     text = (
