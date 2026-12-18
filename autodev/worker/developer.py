@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import dataclasses
 import logging
 import uuid
 
@@ -22,8 +21,6 @@ logger = logging.getLogger(__name__)
 
 #: Waits between tries to open the PR while GitHub is down: the work is done and pushed, don't lose it.
 PR_RETRY_SECONDS = (5, 30, 60, 120, 300)
-#: A session that hit the time limit gets this long to wrap up.
-WRAP_UP_SECONDS = 10 * 60
 #: Out of time with work committed, a task gets this many more rounds on its pushed branch.
 MAX_CONTINUATIONS = 2
 #: Task metadata: rounds already continued after running out of time; the branch is pushed, no PR yet.
@@ -257,27 +254,27 @@ async def _requeue_rate_limited(
     )
 
 
-async def _developer(ctx: WorkerContext, task: Task, project, cwd: str) -> ClaudeRunner:
+async def _developer(ctx: WorkerContext, task: Task, project, cwd: str, main: Task | None = None) -> ClaudeRunner:
+    """Out of time, the session gets one short turn to commit what it has instead of losing it all."""
     return ClaudeRunner(
         cwd,
         **await ctx.claude("developer", task, project),
         timeout=ctx.settings.claude_timeout,
         env=ctx.env(),
         system_prompt_append=prompts.SYSTEM,
+        wrap_up=prompts.out_of_time(main),
     )
 
 
 async def _run_agent(ctx, task, project, repo, deps, fix, existing, cwd, log, cancelled, main=None) -> ClaudeResult:
-    runner = await _developer(ctx, task, project, cwd)
+    runner = await _developer(ctx, task, project, cwd, main)
     if fix and existing and task.session_id:
         await log("info", f"🧠 Resuming session for {fix.get('kind')} fix")
-        result = await _run_in_time(
-            runner,
+        result = await runner.run(
             prompts.fix(fix.get("kind", ""), fix.get("details", ""), task, project, main),
-            log,
-            cancelled,
-            main,
             resume=task.session_id,
+            on_log=log,
+            should_cancel=cancelled,
         )
         if not result.session_missing:
             return result
@@ -290,18 +287,7 @@ async def _run_agent(ctx, task, project, repo, deps, fix, existing, cwd, log, ca
         if fix and fix.get("details"):
             prompt += "\n\n## Notes from the previous attempt\n" + fix["details"]
     await log("info", f"🧠 Agent started: {runner.model or 'CLI default'} · {runner.effort or 'default effort'}")
-    return await _run_in_time(runner, prompt, log, cancelled, main)
-
-
-async def _run_in_time(runner: ClaudeRunner, prompt: str, log, cancelled, main, resume=None) -> ClaudeResult:
-    """Run the session; out of time, it gets one short turn to commit what it has instead of losing it all."""
-    result = await runner.run(prompt, resume=resume, on_log=log, should_cancel=cancelled)
-    if not (result.timed_out and result.session_id):
-        return result
-    await log("warning", "⏳ Время вышло — агент завершает начатое")
-    runner.timeout = WRAP_UP_SECONDS
-    wrapped = await runner.run(prompts.out_of_time(main), resume=result.session_id, on_log=log, should_cancel=cancelled)
-    return dataclasses.replace(wrapped, timed_out=True)
+    return await runner.run(prompt, on_log=log, should_cancel=cancelled)
 
 
 async def _continue_later(ctx, task: Task, ws: Workspace, branch: str, result: ClaudeResult, slot: str, log) -> bool:
@@ -355,7 +341,7 @@ async def _review(ctx, task, project, fix, cwd, log, cancelled, result: ClaudeRe
         )
         if not found:
             return result
-        developer = await _developer(ctx, task, project, cwd)
+        developer = await _developer(ctx, task, project, cwd, main)
         fixed = await developer.run(
             prompts.review_fix(reviewer.describe(found), main),
             resume=result.session_id,

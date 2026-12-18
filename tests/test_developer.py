@@ -321,24 +321,19 @@ async def test_pr_is_opened_once_github_is_back(wired, session_factory, monkeypa
 
 
 async def test_session_out_of_time_wraps_up(wired, session_factory, monkeypatch) -> None:
+    """The runner resumes a timed-out session with the developer's own wrap-up (commit what is there)."""
     ctx, _, _ = wired
-    results = [
-        ClaudeResult(ok=False, summary="Timed out after 2700s", session_id="sess-1", timed_out=True),
-        ClaudeResult(ok=True, summary="Готово", session_id="sess-1"),
-    ]
-    original = FakeRunner.run
+    built = []
+    original = FakeRunner.__init__
 
-    async def run(self, prompt, **kw):
-        FakeRunner.behaviour = write_and_commit if len(results) == 1 else None
-        FakeRunner.result = results.pop(0)
-        return await original(self, prompt, **kw)
+    def init(self, cwd, model=None, effort=None, **kw):
+        built.append(kw)
+        original(self, cwd, model, effort, **kw)
 
-    monkeypatch.setattr(FakeRunner, "run", run)
+    monkeypatch.setattr(FakeRunner, "__init__", init)
     t = await new_task(session_factory)
     await develop(ctx, t.id, "developer-1")
-    t = await reload(session_factory, t.id)
-    assert t.status == TaskStatus.CI and t.summary == "Готово", t.error
-    assert FakeRunner.calls[1]["resume"] == "sess-1" and "ran out of time" in FakeRunner.calls[1]["prompt"]
+    assert "ran out of time" in built[0]["wrap_up"] and "commit" in built[0]["wrap_up"]
 
 
 async def test_blocked_agent_fails_with_reason(wired, session_factory) -> None:

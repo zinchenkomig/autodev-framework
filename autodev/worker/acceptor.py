@@ -27,7 +27,7 @@ from typing import Any
 from sqlalchemy import String, cast, select
 
 from autodev import notify, pm, review
-from autodev.core.claude import READ_ONLY_WITH_SCRIPTS, ClaudeRunner
+from autodev.core.claude import READ_ONLY_WITH_SCRIPTS, WRAP_UP, ClaudeRunner
 from autodev.core.models import MERGED_STATUSES, Project, Task, TaskStatus
 from autodev.worker import prompts
 from autodev.worker.context import WorkerContext
@@ -151,7 +151,7 @@ async def accept(ctx: WorkerContext, task_id: uuid.UUID) -> None:
                 f"🕵️ Без инструкции: {reached}, ${result.cost_usd:.2f} — теперь по плану проверки",
                 details="\n\n".join(_goal_text(g) for g in goals) or None,
             )
-            tester = await _runner(ctx, main, project, checkout, SCHEMA)
+            tester = await _runner(ctx, main, project, checkout, SCHEMA, wrap_up=prompts.ACCEPT_OUT_OF_TIME)
             result = await tester.run(prompts.acceptance(main, children), resume=result.session_id, on_log=log)
         if result.rate_limited:
             await ctx.pause(result.rate_limited_until)
@@ -171,8 +171,13 @@ async def accept(ctx: WorkerContext, task_id: uuid.UUID) -> None:
         shutil.rmtree(root, ignore_errors=True)
 
 
-async def _runner(ctx: WorkerContext, main: Task, project: Project, checkout: Path, schema: dict) -> ClaudeRunner:
-    """A step of the test: both run in *checkout*, so the second resumes the first one's session."""
+async def _runner(
+    ctx: WorkerContext, main: Task, project: Project, checkout: Path, schema: dict, wrap_up: str = WRAP_UP
+) -> ClaudeRunner:
+    """A step of the test: both run in *checkout*, so the second resumes the first one's session.
+
+    Out of time, a step returns what it has checked (#398 lost 45 min of testing to the limit).
+    """
     return ClaudeRunner(
         str(checkout),
         **await ctx.claude("pm", main, project),
@@ -181,6 +186,7 @@ async def _runner(ctx: WorkerContext, main: Task, project: Project, checkout: Pa
         system_prompt_append=prompts.ACCEPT_SYSTEM,
         schema=schema,
         disallowed_tools=READ_ONLY_WITH_SCRIPTS,
+        wrap_up=wrap_up,
     )
 
 

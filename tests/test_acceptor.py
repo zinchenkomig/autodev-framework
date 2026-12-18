@@ -135,6 +135,8 @@ async def test_accepted_calls_the_owner_with_the_pm_screenshots(ctx, session_fac
     assert main.metadata_["acceptance"]["state"] == "accepted"
     assert main.metadata_["acceptance"]["summary"] == "Прошёл план, всё работает"
     walk, verdict = FakeRunner.calls
+    # Out of time, each step returns what it has; the verdict says what went unchecked.
+    assert "ran out of time" in walk["wrap_up"] and '"unchecked"' in verdict["wrap_up"]
     # A newcomer knows what the owner asked, not where the developer put it.
     for part in ("https://stage.shop.test", "хочу видеть все откаты", "кнопку выше", "Меньше тапов"):
         assert part in walk["prompt"]
