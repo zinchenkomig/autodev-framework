@@ -117,6 +117,8 @@ class Project(Base):
     autopilot: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     # The version open side by side on the preview stage: {"version", "sha", "at"} (see autodev/versions.py).
     preview: Mapped[dict | None] = mapped_column(JSONB(), nullable=True)
+    # The main scenarios as the scout last walked them, step by step (see autodev/scenarios.py).
+    storyboard: Mapped[dict | None] = mapped_column(JSONB(), nullable=True)
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC), nullable=False
@@ -391,6 +393,21 @@ class TaskArtifact(Base):
     name: Mapped[str] = mapped_column(String(500), nullable=False)  # e.g. the page URL
     content_type: Mapped[str] = mapped_column(String(100), nullable=False, default="image/png")
     content: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC), nullable=False
+    )
+
+
+class ScenarioShot(Base):
+    """A screenshot of a step of the project's storyboard (``Project.storyboard`` names it by id)."""
+
+    __tablename__ = "scenario_shots"
+
+    id: Mapped[uuid.UUID] = mapped_column(_UUID(), primary_key=True, default=uuid.uuid4)
+    project_id: Mapped[str] = mapped_column(
+        String(100), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    content: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)  # PNG
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC), nullable=False
     )

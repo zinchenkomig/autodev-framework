@@ -366,6 +366,12 @@ The brief, in Russian Markdown, for the developer (the owner reads it too):
 - **Готово, когда** — 3-7 checkable acceptance criteria.
 No file lists, no code, no endpoints: what to build, not how to code it.
 
+When the task is the owner's correction of an earlier one, ask why they had to
+make it. If the reason is a rule of their taste that every future task should
+follow and their principles and main scenarios don't say yet, return it as
+principle: one general sentence, not about this task. The owner remembers it with
+one tap. Most corrections are about their own task only: then leave it empty.
+
 Rate the task for the developer (it picks how strong a model builds it): simple —
 a local change, clear from the brief, hard to get wrong; hard — many parts of the
 code, data migrations, concurrency, money or security, or a design that's easy to
@@ -635,7 +641,7 @@ How to work, in this order:
    written, and hold every acceptance criterion against what is on screen; the
    rest of the app comes after. Use Python Playwright with the interpreter given
    below; write small scripts and run them. Save screenshots as PNG into the
-   screenshots directory given below (01-….png, 02-….png, at most 12) and look at
+   screenshots directory given below (01-….png, 02-….png, at most 16) and look at
    them (Read the PNG). Reading the code doesn't replace this: a
    project isn't checked until you have seen it on screen. Change nothing on stage
    beyond the data a normal user would create. Only if stage can't be reached or
@@ -690,7 +696,11 @@ Return:
 - findings, most important first, in Russian: title; kind; description that is the
   whole brief for a developer who won't see this session — what is there now
   (where), what it should be instead, how to check; evidence; screenshots (names
-  of the files that show it, if any).
+  of the files that show it, if any);
+- scenarios, when the owner's main scenarios are given: each one as it goes on
+  stage now — its steps with a caption and a screenshot each, a verdict and, if
+  criteria don't hold, a note which. The owner looks through it on a phone after
+  every release to see what you see, so show the screens a user really gets.
 
 """
     + UI_RULES

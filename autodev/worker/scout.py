@@ -20,15 +20,17 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from autodev import notify, pm, scout
+from autodev import notify, pm, scenarios, scout
 from autodev.core.claude import READ_ONLY_WITH_SCRIPTS, ClaudeRunner
 from autodev.core.models import (
     OPEN_STATUSES,
     Priority,
     Project,
+    Release,
+    ScenarioShot,
     Task,
     TaskSource,
     TaskStatus,
@@ -76,6 +78,42 @@ SCHEMA: dict[str, Any] = {
                     },
                 },
                 "required": ["title", "kind", "description", "evidence"],
+            },
+        },
+        "scenarios": {
+            "type": "array",
+            "description": "Only when the owner's main scenarios are given: each of them, in their order, as it "
+            "goes on stage now. The owner looks it through on a phone to see what you saw",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "The scenario's name as the file has it"},
+                    "verdict": {
+                        "type": "string",
+                        "enum": list(scenarios.VERDICTS),
+                        "description": "ok: every acceptance criterion holds on screen; gaps: some don't",
+                    },
+                    "note": {
+                        "type": "string",
+                        "description": "In Russian, 1-2 sentences: which criteria don't hold and where; empty for ok",
+                    },
+                    "steps": {
+                        "type": "array",
+                        "description": f"The scenario's steps as walked, at most {scenarios.MAX_STEPS}",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "caption": {
+                                    "type": "string",
+                                    "description": "In Russian, one line: the step and what the screen shows",
+                                },
+                                "screenshot": {"type": "string", "description": "File name of this step's screenshot"},
+                            },
+                            "required": ["caption", "screenshot"],
+                        },
+                    },
+                },
+                "required": ["name", "verdict", "steps"],
             },
         },
     },
@@ -190,6 +228,7 @@ async def run(ctx: WorkerContext, project_id: str) -> None:
             raise RuntimeError(result.summary or "сессия скаута не завершилась")
         summary = str(result.data.get("summary") or "").strip()
         tasks = await _file(ctx, project_id, _findings(result.data.get("findings"), known), shots)
+        await _storyboard(ctx, project_id, scenarios.walked(result.data.get("scenarios")), shots)
         cost = round(result.cost_usd or 0, 2)
         async with ctx.session_factory() as session:
             project = await session.get(Project, project_id)
@@ -277,6 +316,41 @@ async def _file(ctx: WorkerContext, project_id: str, findings: list[dict], shots
         files = [shots / Path(name).name for name in finding["screenshots"]]
         await ctx.store.attach_screenshots(task.id, files, "Скаут")
     return tasks
+
+
+async def _storyboard(ctx: WorkerContext, project_id: str, walked: list[dict], shots: Path) -> None:
+    """The scenarios walked in this run replace the project's storyboard. The owner gets the first one
+    after each release (and the very first one), even with the autopilot on: that is how they see the
+    product the way the agents do without waiting for the next release to go wrong."""
+    if not walked:
+        return
+    async with ctx.session_factory() as session:
+        project = await session.get(Project, project_id, with_for_update=True)
+        await session.execute(delete(ScenarioShot).where(ScenarioShot.project_id == project_id))
+        cover: bytes | None = None
+        for scenario in sorted(walked, key=lambda s: s["verdict"] == "ok"):  # a scenario with gaps is the cover
+            for step in scenario["steps"]:
+                # The names are the agent's text: keep them inside the directory.
+                path = shots / Path(step.pop("screenshot")).name
+                step["shot"] = None
+                if path.suffix == ".png" and path.is_file():
+                    shot = ScenarioShot(project_id=project_id, content=path.read_bytes())
+                    session.add(shot)
+                    await session.flush()
+                    step["shot"] = str(shot.id)
+                    cover = cover or shot.content
+        release = await session.scalar(
+            select(Release.version)
+            .where(Release.project_id == project_id, Release.production_deployed_at.is_not(None))
+            .order_by(Release.production_deployed_at.desc())
+            .limit(1)
+        )
+        previous = project.storyboard
+        board = {"at": scout.now(), "release": release, "scenarios": walked}
+        project.storyboard = board
+        await session.commit()
+    if previous is None or previous.get("release") != release:
+        await notify.storyboard(project, board, cover)
 
 
 async def _finish(ctx: WorkerContext, project_id: str, state: str, **fields) -> None:

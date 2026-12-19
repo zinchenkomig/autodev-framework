@@ -24,6 +24,7 @@ import { useState } from 'react'
 import { AutopilotCard } from '@/components/AutopilotCard'
 import { ProjectChatSheet } from '@/components/Chat'
 import { Markdown } from '@/components/Markdown'
+import { ScenariosCard } from '@/components/ScenariosCard'
 import { ScoutCard } from '@/components/ScoutCard'
 import { useShell } from '@/components/Shell'
 import { TaskCard } from '@/components/TaskCard'
@@ -186,6 +187,7 @@ export default function ProjectPage() {
         </section>
       )}
 
+      <ScenariosCard project={p} />
       <ScoutCard project={p} onChange={project.refresh} />
       <AutopilotCard project={p} releasing={!!pending} onChange={project.refresh} />
 

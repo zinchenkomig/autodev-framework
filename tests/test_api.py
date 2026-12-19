@@ -542,3 +542,48 @@ async def test_claude_models_settings(client) -> None:
 
     assert (await client.put("/api/settings/claude-models", json={"boss": {"model": "x"}})).status_code == 422
     assert (await client.put("/api/settings/claude-models", json={"pm": {"effort": "huge"}})).status_code == 422
+
+
+async def test_the_owner_remembers_a_principle_from_their_correction(client, project, session_factory) -> None:
+    t = (await client.post("/api/tasks/", json={"title": "x"})).json()
+    assert (await client.post(f"/api/tasks/{t['id']}/principle", json={"remember": True})).status_code == 409
+    proposal = {"principle": {"text": "Сначала  общий вид", "state": "proposed"}}
+    await set_status(session_factory, t["id"], TaskStatus.QUEUED, metadata_=proposal)
+    assert (await client.get(f"/api/tasks/{t['id']}")).json()["principle"] == proposal["principle"]
+
+    r = (await client.post(f"/api/tasks/{t['id']}/principle", json={"remember": True})).json()
+    assert r["principle"]["state"] == "remembered"
+    assert (await client.get("/api/projects/shop")).json()["principles"] == "- Сначала общий вид"
+    # Decided once: a second tap doesn't add it again.
+    assert (await client.post(f"/api/tasks/{t['id']}/principle", json={"remember": True})).status_code == 409
+
+    other = (await client.post("/api/tasks/", json={"title": "y"})).json()
+    await set_status(
+        session_factory, other["id"], TaskStatus.QUEUED, metadata_={"principle": {"text": "Нет", "state": "proposed"}}
+    )
+    r = (await client.post(f"/api/tasks/{other['id']}/principle", json={"remember": False})).json()
+    assert r["principle"]["state"] == "declined"
+    assert (await client.get("/api/projects/shop")).json()["principles"] == "- Сначала общий вид"
+
+
+async def test_storyboard_and_its_screenshots(client, project, session_factory) -> None:
+    from autodev.core.models import ScenarioShot
+
+    async with session_factory() as s:
+        shot = ScenarioShot(project_id="shop", content=b"\x89PNGstep")
+        s.add(shot)
+        await s.flush()
+        board = {
+            "at": "2026-12-19T10:00:00+00:00",
+            "release": "1.2.0",
+            "scenarios": [
+                {"name": "Купить", "verdict": "ok", "note": "", "steps": [{"caption": "Главная", "shot": str(shot.id)}]}
+            ],
+        }
+        (await s.get(Project, "shop")).storyboard = board
+        await s.commit()
+    assert (await client.get("/api/projects/shop")).json()["storyboard"] == board
+    r = await client.get(f"/api/projects/shop/shots/{shot.id}")
+    assert r.status_code == 200 and r.content == b"\x89PNGstep" and r.headers["content-type"] == "image/png"
+    assert (await client.get(f"/api/projects/other/shots/{shot.id}")).status_code == 404
+    assert (await client.get("/api/projects/shop/shots/not-a-uuid")).status_code == 404

@@ -551,3 +551,84 @@ async def test_feedback_on_a_proposal_goes_into_its_description(client, project,
     assert response.status_code == 200
     assert response.json()["description"] == "Находка\n\nтолько на мобильных"
     assert response.json()["status"] == "proposed"
+
+
+# ---------------------------------------------------------------------------
+# The storyboard: the main scenarios as walked
+# ---------------------------------------------------------------------------
+
+
+def walked(*verdicts: str) -> list[dict]:
+    return [
+        {
+            "name": f"Сценарий {i}",
+            "verdict": verdict,
+            "note": "Нет общего графика" if verdict == "gaps" else "",
+            "steps": [
+                {"caption": "Главная", "screenshot": "01-cart.png"},
+                {"caption": "Не сохранён", "screenshot": "../../etc/passwd"},
+            ],
+        }
+        for i, verdict in enumerate(verdicts, 1)
+    ]
+
+
+async def board(session_factory) -> tuple[dict | None, list]:
+    from autodev.core.models import ScenarioShot
+
+    async with session_factory() as s:
+        shots = list((await s.execute(select(ScenarioShot))).scalars())
+        return (await s.get(Project, "shop")).storyboard, shots
+
+
+async def test_walked_scenarios_become_the_storyboard_and_reach_the_owner(ctx, project, session_factory, monkeypatch):
+    sent = AsyncMock()
+    monkeypatch.setattr(worker_scout.notify, "storyboard", sent)
+    FakeRunner.result = ClaudeResult(
+        ok=True, summary="", data={"summary": "s", "findings": [], "scenarios": walked("ok", "gaps")}
+    )
+    await worker_scout.run(ctx, "shop")
+    saved, shots = await board(session_factory)
+    assert [s["verdict"] for s in saved["scenarios"]] == ["ok", "gaps"]
+    assert saved["release"] is None
+    steps = saved["scenarios"][0]["steps"]
+    assert steps[0]["caption"] == "Главная" and steps[0]["shot"] in {str(s.id) for s in shots}
+    assert steps[1]["shot"] is None  # a name outside the screenshots directory is not read
+    assert len(shots) == 2 and all(s.content == b"\x89PNGcart" for s in shots)
+    sent.assert_awaited_once()
+    assert sent.await_args.args[2] == b"\x89PNGcart"
+
+    # The next run replaces it; the owner isn't told again until a release.
+    await worker_scout.run(ctx, "shop")
+    saved, shots = await board(session_factory)
+    assert len(shots) == 2
+    assert sent.await_count == 1
+
+
+async def test_a_release_brings_the_next_storyboard_to_the_owner(ctx, project, session_factory, monkeypatch):
+    from autodev.core.models import Release
+
+    sent = AsyncMock()
+    monkeypatch.setattr(worker_scout.notify, "storyboard", sent)
+    FakeRunner.result = ClaudeResult(
+        ok=True, summary="", data={"summary": "s", "findings": [], "scenarios": walked("ok")}
+    )
+    await worker_scout.run(ctx, "shop")
+    async with session_factory() as s:
+        s.add(Release(project_id="shop", version="1.3.0", production_deployed_at=datetime.now(UTC)))
+        await s.commit()
+    await worker_scout.run(ctx, "shop")
+    assert sent.await_count == 2
+    assert (await board(session_factory))[0]["release"] == "1.3.0"
+
+
+async def test_a_run_without_scenarios_keeps_the_storyboard(ctx, project, session_factory, monkeypatch):
+    monkeypatch.setattr(worker_scout.notify, "storyboard", AsyncMock())
+    FakeRunner.result = ClaudeResult(
+        ok=True, summary="", data={"summary": "s", "findings": [], "scenarios": walked("ok")}
+    )
+    await worker_scout.run(ctx, "shop")
+    found()
+    await worker_scout.run(ctx, "shop")
+    saved, shots = await board(session_factory)
+    assert saved["scenarios"][0]["name"] == "Сценарий 1" and len(shots) == 1

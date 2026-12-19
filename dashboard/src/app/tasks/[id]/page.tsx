@@ -9,6 +9,7 @@ import { Markdown } from '@/components/Markdown'
 import { useShell } from '@/components/Shell'
 import { FeedbackSheet } from '@/components/task/FeedbackSheet'
 import { FollowUps } from '@/components/task/FollowUps'
+import { PrincipleCard } from '@/components/task/PrincipleCard'
 import { Shots } from '@/components/task/Shots'
 import { AcceptanceCard, QaCard } from '@/components/task/StageChecks'
 import { TaskActions } from '@/components/task/TaskActions'
@@ -207,6 +208,19 @@ export default function TaskPage() {
 
           {/* What the automatic check tripped on comes before everything the owner would read or do. */}
           {qaFailed && <QaCard taskId={t.id} qa={t.qa!} />}
+
+          {/* The owner's corrections of this task (or of its follow-ups) may hold a rule for every task. */}
+          {[t, ...followUps].map((f) => (
+            <PrincipleCard
+              key={f.id}
+              task={f}
+              busy={busy}
+              onDecide={async (remember) => {
+                await act(() => api.decidePrinciple(f.id, remember))
+                await children.refresh()
+              }}
+            />
+          ))}
 
           {first !== 'request' && work}
           {first === 'check' && check}

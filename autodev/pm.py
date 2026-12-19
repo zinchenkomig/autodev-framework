@@ -12,6 +12,11 @@ in a phone-sized browser it first looks for the way as a user without instructio
 then walks the test plan and tries to break the change, and sends back a follow-up
 with what it found, at most ``MAX_FIXES`` times; then the owner gets the task with its verdict.
 
+When the owner corrects a task (a follow-up), the PM also says whether the correction is a rule of
+their taste for every task, not only this one (``metadata["principle"]``: {"text", "state": proposed |
+remembered | declined}). The owner remembers it with one tap, into the project's principles, so the
+next tasks don't need the same correction.
+
 Each costs a Claude session and some minutes, so the PM can be switched off: per project
 (``Project.pm``, the default for new tasks) and per task (``metadata["pm"]``) —
 for obvious tasks, or when the owner wants to decide everything themselves.
@@ -26,12 +31,14 @@ from sqlalchemy import String, cast, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autodev import scout
-from autodev.core.models import MERGED_STATUSES, Chat, ChatMessage, Task, TaskStatus
+from autodev.core.models import MERGED_STATUSES, Chat, ChatMessage, Project, Task, TaskStatus
 
 #: Task metadata: whether the PM works on the task (absent: the project's default).
 KEY = "pm"
 #: Task metadata: the PM's brief for the developer (Markdown).
 BRIEF = "brief"
+#: Task metadata: a rule of the owner's taste the PM read in their correction, for them to remember.
+PRINCIPLE = "principle"
 #: ``created_by`` of the follow-ups the owner asked for: from the task page and from a chat.
 OWNER_FOLLOW_UPS = ("feedback", "chat")
 
@@ -46,6 +53,16 @@ def enabled(task: Task) -> bool:
 def brief(task: Task) -> str | None:
     value = (task.metadata_ or {}).get(BRIEF)
     return value if isinstance(value, str) and value.strip() else None
+
+
+def principle(task: Task) -> dict | None:
+    value = (task.metadata_ or {}).get(PRINCIPLE)
+    return value if isinstance(value, dict) and value.get("text") else None
+
+
+def remember(project: Project, text: str) -> None:
+    """Add a principle to the project's: every agent reads them from the next task on."""
+    project.principles = f"{(project.principles or '').rstrip()}\n- {' '.join(text.split())}".strip()
 
 
 async def history(session: AsyncSession, project_id: str, limit: int = 25) -> list[str]:
