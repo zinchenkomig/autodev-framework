@@ -70,7 +70,7 @@ async def review(
     )
     await log("info", "🔍 Ревьюер смотрит изменение")
     asked = fix.get("details", "") if fix and fix.get("kind") == "feedback" else ""
-    prompt = prompts.code_review(task, project, asked, done, describe(earlier))
+    prompt = prompts.code_review(task, project, asked, done, describe(earlier), cwd)
     return await runner.run(prompt, on_log=log, should_cancel=cancelled)
 
 
