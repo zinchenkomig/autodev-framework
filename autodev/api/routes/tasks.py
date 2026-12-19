@@ -106,6 +106,7 @@ class TaskResponse(BaseModel):
     effort: str | None  # the owner's Claude effort for this task; None: the project's
     brief: str | None  # the PM's brief the developer followed
     complexity: str | None  # the PM's rating: simple|normal|hard — picks the developer's model
+    principle: dict | None  # a rule the PM read in the owner's correction: {text, state: proposed|remembered|declined}
     # The PM's check on stage before the owner's: {"state": checking|fixing|accepted|concerns|failed,
     # "summary", "issues": [titles], "fixes", "fix_task": {"id", "ticket_number"}}
     acceptance: dict | None
@@ -187,6 +188,7 @@ def to_response(task: Task, parent: Task | None = None, waiting: list[Task] = ()
         effort=task.effort,
         brief=pm.brief(task),
         complexity=claude_models.complexity(task),
+        principle=pm.principle(task),
         acceptance=pm.acceptance(task),
         scout=(task.metadata_ or {}).get(scout.KEY),
         qa=(task.metadata_ or {}).get("qa"),
@@ -380,6 +382,28 @@ async def reject_task(
     metadata = dict(task.metadata_ or {})
     metadata[scout.KEY] = {**(metadata.get(scout.KEY) or {}), "rejected": body.reason.strip()}
     move(session, task, TaskStatus.CANCELLED, "rejected by owner", metadata_=metadata)
+    return await respond_one(session, task)
+
+
+class PrincipleRequest(BaseModel):
+    remember: bool
+
+
+@router.post("/{task_id}/principle", summary="Remember the rule the PM read in the owner's correction, or not")
+async def decide_principle(
+    task_id: str, body: PrincipleRequest, session: Annotated[AsyncSession, Depends(get_session)]
+) -> TaskResponse:
+    task = await load_task(session, task_id, lock=True)
+    proposal = pm.principle(task)
+    if proposal is None or proposal.get("state") != "proposed":
+        raise HTTPException(409, "Нет предложенного принципа")
+    project = await session.get(Project, task.project_id, with_for_update=True) if task.project_id else None
+    if body.remember:
+        if project is None:
+            raise HTTPException(409, "У задачи нет проекта")
+        pm.remember(project, proposal["text"])
+    state = "remembered" if body.remember else "declined"
+    task.metadata_ = {**(task.metadata_ or {}), pm.PRINCIPLE: {**proposal, "state": state}}
     return await respond_one(session, task)
 
 

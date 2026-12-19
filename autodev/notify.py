@@ -159,6 +159,21 @@ async def released(release: Release, project: Project, tasks: list[Task]) -> Non
     await _send(text)
 
 
+async def storyboard(project: Project, board: dict, cover: bytes | None) -> None:
+    """The main scenarios as the scout walked them, after a release: sent with the autopilot on too."""
+    after = f" после {html.escape(board['release'])}" if board.get("release") else ""
+    lines = []
+    for scenario in board["scenarios"]:
+        line = f"{'✅' if scenario['verdict'] == 'ok' else '⚠️'} {html.escape(scenario['name'])}"
+        if scenario["verdict"] != "ok" and scenario["note"]:
+            line += f" — {html.escape(scenario['note'][:300])}"
+        lines.append(line)
+    base = get_settings().public_url.rstrip("/")
+    link = f'\n\n<a href="{base}/projects/{project.id}">Все шаги со скриншотами</a>' if base else ""
+    text = f"📸 <b>{html.escape(project.name)}</b>: главные сценарии{after}\n\n" + "\n".join(lines) + link
+    await _send(text[:3900], photo=cover)
+
+
 async def release_failed(
     release: Release, project: Project, reason: str, autopilot_stopped: bool = False, fix: Task | None = None
 ) -> None:

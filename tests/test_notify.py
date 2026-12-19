@@ -92,3 +92,25 @@ async def test_with_the_autopilot_on_only_releases_are_announced(sent) -> None:
     project.autopilot = 0
     await notify.failed(t, "boom")
     assert sent.await_count == 2
+
+
+async def test_the_storyboard_reaches_the_owner_with_the_autopilot_on(sent, monkeypatch) -> None:
+    from autodev.core.models import Project
+
+    monkeypatch.setenv("AUTODEV_PUBLIC_URL", "https://autodev.test")
+    notify.get_settings.cache_clear()
+    project = Project(id="shop", name="Shop", repos=[], autopilot=3)
+    board = {
+        "release": "1.3.0",
+        "scenarios": [
+            {"name": "Купить", "verdict": "ok", "note": "", "steps": []},
+            {"name": "Вернуть <товар>", "verdict": "gaps", "note": "Нет кнопки возврата", "steps": []},
+        ],
+    }
+    await notify.storyboard(project, board, b"png")
+    text = sent.await_args.args[0]
+    assert "главные сценарии после 1.3.0" in text
+    assert "✅ Купить\n⚠️ Вернуть &lt;товар&gt; — Нет кнопки возврата" in text
+    assert 'href="https://autodev.test/projects/shop"' in text
+    assert sent.await_args.kwargs["photo"] == b"png"
+    notify.get_settings.cache_clear()

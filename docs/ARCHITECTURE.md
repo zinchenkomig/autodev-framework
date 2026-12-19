@@ -44,6 +44,7 @@
 | `autodev/claude_models.py` | each agent role's model and effort; the developer's by the PM's rating of the task |
 | `autodev/pm.py` | the PM: per-task switch, the owner's history, acceptance states |
 | `autodev/scout.py` | the scout: modes, kinds of findings, the stage limit |
+| `autodev/scenarios.py` | the owner's main scenarios (`USE_CASES.md` of the repo) and the storyboard of them |
 | `autodev/review.py` | the owner's check on stage: test-plan ticks, «verified», plan versions |
 | `autodev/chats.py` | chat subjects: the agent's context and the actions it may propose |
 | `autodev/release.py` | start a release: the stage→prod PR |
@@ -90,7 +91,9 @@
    - first round of a task with the PM on (`autodev/pm.py`, `worker/brief.py`): a read-only PM session
      thinks the owner's request through — meaning, edge cases, where it lives in the UI, labels that
      match behaviour — and writes a brief (`metadata.brief`) from the code, the project's
-     main scenarios and `principles` and the owner's recent follow-ups and chat questions. It also rates the task
+     main scenarios and `principles` and the owner's recent follow-ups and chat questions. For the owner's
+     follow-up it may also return the rule of their taste the correction shows (`metadata.principle`,
+     `proposed`); the task page offers to remember it into the principles (`POST /api/tasks/{id}/principle`). It also rates the task
      simple / normal / hard (`metadata.complexity`): the developer's model and effort follow the rating
      (`autodev/claude_models.py`; every role's pick is in the dashboard's settings, the owner's pick on
      the task or project wins). A failed brief doesn't stop the round. The PM is on by default (`Project.pm`); a task opts out with `metadata.pm = false`
@@ -215,6 +218,13 @@ agent's own checkout (`prompts._owner_notes`). The scout walks each one end to e
 of the app; a gap against a criterion comes first, and stage without the data a scenario needs (dozens of
 series, a long history) is its first finding: give stage that data. Chats, the planner and the changelog
 don't get them.
+
+The scout also returns each scenario as walked (`scenarios` of its result: steps with a caption and a
+screenshot, a verdict `ok` / `gaps`, a note). A run that returns them replaces the project's storyboard
+(`Project.storyboard`, its screenshots in `scenario_shots`, `GET /api/projects/{id}/shots/{shot}`), shown on
+the project page («Главные сценарии»). The first storyboard after a release (by the latest version in prod)
+goes to the owner's Telegram with the autopilot on too (`notify.storyboard`): they see what the agents see
+after every release instead of finding a drift several releases later.
 
 - **Mode** (`Project.scout`): `propose` files findings as `proposed`, which `claim()` never picks up, until
   the owner approves (`queued`) or rejects them (`cancelled`, the reason in `metadata["scout"]["rejected"]`).

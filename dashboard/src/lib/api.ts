@@ -46,6 +46,7 @@ export interface Task {
   brief: string | null // the PM's brief the developer followed
   complexity: 'simple' | 'normal' | 'hard' | null // the PM's rating: picks the developer's model
   acceptance: Acceptance | null // the PM's check on stage before the owner's
+  principle: { text: string; state: 'proposed' | 'remembered' | 'declined' } | null // a rule the PM read in the owner's correction
   scout: ScoutFinding | null // the scout found this one
   qa: { ok: boolean; problems: string[]; skipped: string | null } | null
   // The task's code with its follow-ups as one GitHub compare; error when a follow-up doesn't replay
@@ -114,6 +115,18 @@ interface ScoutRun {
   collecting?: boolean // gathering a batch of proposals, goes on by itself
 }
 
+/** The project's main scenarios (USE_CASES.md) as the scout last walked them on stage. */
+export interface Storyboard {
+  at: string
+  release: string | null // the latest version in prod at the time
+  scenarios: {
+    name: string
+    verdict: 'ok' | 'gaps'
+    note: string
+    steps: { caption: string; shot: string | null }[]
+  }[]
+}
+
 export interface Project {
   id: string
   name: string
@@ -133,6 +146,7 @@ export interface Project {
   autopilot: number // releases autodev may still ship on its own; 0: off
   preview: { version: string; sha: string; at: string } | null // the version open side by side
   preview_url: string | null // where versions open; null: the cluster doesn't deploy this project
+  storyboard: Storyboard | null
   model: string | null
   effort: string | null
   max_parallel: number
@@ -140,7 +154,7 @@ export interface Project {
   task_counts: Partial<Record<TaskStatus, number>>
 }
 
-export type ProjectInput = Omit<Project, 'task_counts' | 'scout_run' | 'stage_load' | 'autopilot' | 'preview' | 'preview_url'>
+export type ProjectInput = Omit<Project, 'task_counts' | 'scout_run' | 'stage_load' | 'autopilot' | 'preview' | 'preview_url' | 'storyboard'>
 
 /** Create the repo on GitHub; a brief becomes the project's first task. */
 export interface NewRepo {
@@ -323,6 +337,7 @@ export const api = {
   retryTask: (id: string) => post<Task>(`/api/tasks/${id}/retry`),
   approveTask: (id: string) => post<Task>(`/api/tasks/${id}/approve`),
   rejectTask: (id: string, reason: string) => post<Task>(`/api/tasks/${id}/reject`, { reason }),
+  decidePrinciple: (id: string, remember: boolean) => post<Task>(`/api/tasks/${id}/principle`, { remember }),
   feedback: (id: string, text: string) => post<Task>(`/api/tasks/${id}/feedback`, { text }),
   checkStep: (id: string, step: number, done: boolean) => post<Task>(`/api/tasks/${id}/plan/${step}`, { done }),
   refreshPlan: (id: string) => post<Task>(`/api/tasks/${id}/plan/refresh`),
@@ -331,6 +346,7 @@ export const api = {
     request<LogEntry[]>(`/api/tasks/${id}/logs${after ? `?after=${encodeURIComponent(after)}` : ''}`),
   artifacts: (id: string) => request<Artifact[]>(`/api/tasks/${id}/artifacts`),
   artifactUrl: (path: string) => `${BASE}${path}`,
+  shotUrl: (projectId: string, shot: string) => `${BASE}/api/projects/${projectId}/shots/${shot}`,
 
   chats: (subject: ChatSubject, subjectId: string) =>
     request<Chat[]>(`/api/chats/?subject=${subject}&subject_id=${encodeURIComponent(subjectId)}`),

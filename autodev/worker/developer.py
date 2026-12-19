@@ -99,6 +99,9 @@ async def develop(ctx: WorkerContext, task_id: uuid.UUID, slot: str) -> None:
                     rating = written.data.get("complexity")
                     if rating in claude_models.COMPLEXITIES:  # picks the developer's model
                         metadata[claude_models.COMPLEXITY] = rating
+                    rule = str(written.data.get("principle") or "").strip()
+                    if rule and task.created_by in pm.OWNER_FOLLOW_UPS:  # the owner's correction, for them to remember
+                        metadata[pm.PRINCIPLE] = {"text": rule[:500], "state": "proposed"}
                     rated = f", задача {claude_models.LABELS[rating]}" if rating in claude_models.LABELS else ""
                     await log("info", f"📝 ТЗ готово{rated}, ${written.cost_usd:.2f}", details=text)
                     task = await store.update(task_id, metadata_=metadata) or task

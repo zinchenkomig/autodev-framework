@@ -9,7 +9,7 @@ from datetime import datetime
 from typing import Annotated, Any, Literal
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,7 +18,7 @@ from autodev import scaffold, scout, secrets, versions
 from autodev.api.database import get_session
 from autodev.api.routes.releases import ReleaseResponse, release_to_response
 from autodev.core.config import Effort, RepoSpec, get_settings
-from autodev.core.models import Chat, Project, Release, Task, TaskStatus
+from autodev.core.models import Chat, Project, Release, ScenarioShot, Task, TaskStatus
 from autodev.integrations.github import GitHubClient
 from autodev.release import ReleaseError, start_release
 
@@ -100,6 +100,7 @@ class ProjectResponse(ProjectBody):
     autopilot: int = 0  # releases autodev may still ship on its own; 0: off
     preview: dict | None = None  # the version open side by side: {version, sha, at}
     preview_url: str | None = None  # where versions open; None: the cluster doesn't deploy this project
+    storyboard: dict | None = None  # the main scenarios as the scout last walked them (autodev/scenarios.py)
     created_at: datetime
     updated_at: datetime
 
@@ -134,6 +135,7 @@ def to_response(project: Project, counts: dict[str, int] | None = None, load: in
         autopilot=project.autopilot,
         preview=project.preview,
         preview_url=versions.preview_url(project, get_settings()),
+        storyboard=project.storyboard,
         model=project.model,
         effort=project.effort,
         max_parallel=project.max_parallel,
@@ -260,6 +262,20 @@ async def delete_project(project_id: str, session: Annotated[AsyncSession, Depen
         raise HTTPException(409, "Project has tasks — disable it instead")
     await session.execute(delete(Chat).where(Chat.subject == "project", Chat.subject_id == project_id))
     await session.delete(project)
+
+
+@router.get("/{project_id}/shots/{shot_id}", summary="A screenshot of the storyboard")
+async def storyboard_shot(
+    project_id: str, shot_id: str, session: Annotated[AsyncSession, Depends(get_session)]
+) -> Response:
+    try:
+        shot = await session.get(ScenarioShot, uuid.UUID(shot_id))
+    except ValueError:
+        shot = None
+    if shot is None or shot.project_id != project_id:
+        raise HTTPException(404, "Screenshot not found")
+    # A shot never changes: a new run saves new ones under new ids.
+    return Response(shot.content, media_type="image/png", headers={"Cache-Control": "private, max-age=604800"})
 
 
 @router.post("/{project_id}/scout", summary="Run the scout now", status_code=202)

@@ -19,11 +19,21 @@ from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from autodev.core.models import Agent, AgentLog, Chat, ChatMessage, Project, Release, Task, TaskArtifact
+from autodev.core.models import (
+    Agent,
+    AgentLog,
+    Chat,
+    ChatMessage,
+    Project,
+    Release,
+    ScenarioShot,
+    Task,
+    TaskArtifact,
+)
 
 URL = os.environ.get("DATABASE_URL", "")
 NOW = datetime.now(UTC)
-TABLES = "projects, tasks, agents, agent_logs, task_artifacts, releases, chats, chat_messages, task_transitions"
+TABLES = "projects, scenario_shots, tasks, agents, agent_logs, task_artifacts, releases, chats, chat_messages, task_transitions"
 
 PLAN = [
     "Откройте https://words.stage.example.com и войдите как demo@example.com.",
@@ -104,6 +114,33 @@ def shot(label: str, color: str) -> bytes:
     return buf.getvalue()
 
 
+def storyboard(session, project: Project) -> dict:
+    """The main scenarios as the scout walked them: one holds, one has a gap."""
+    walked = [
+        (
+            "Учить 5 минут в день",
+            "ok",
+            "",
+            ["Главная", "Карточка слова", "Перевод после «Не знаю»", "Готово на сегодня"],
+        ),
+        (
+            "Добавить список и сразу учить",
+            "gaps",
+            "После сохранения списка нет кнопки «Учить» — приходится возвращаться на главную.",
+            ["Списки", "Новый список", "Список сохранён"],
+        ),
+    ]
+    scenarios = []
+    for name, verdict, note, captions in walked:
+        steps = []
+        for caption in captions:
+            shot_row = ScenarioShot(id=uuid.uuid4(), project_id=project.id, content=shot(caption, "#2563eb"))
+            session.add(shot_row)
+            steps.append({"caption": caption, "shot": str(shot_row.id)})
+        scenarios.append({"name": name, "verdict": verdict, "note": note, "steps": steps})
+    return {"at": iso(hours=3), "release": "2026.12.15-1", "scenarios": scenarios}
+
+
 class Seeder:
     """Adds tasks with running ticket numbers."""
 
@@ -156,6 +193,7 @@ async def seed(session) -> int:
     notes = Project(id="notes", name="Заметки", repos=[{"name": "zm-projects/notes"}], enabled=False)
     session.add_all([words, alerter, notes])
     await session.flush()
+    words.storyboard = storyboard(session, words)
     seeder = Seeder(session)
     add = seeder.task
 

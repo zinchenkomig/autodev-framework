@@ -423,6 +423,19 @@ async def test_pm_writes_a_brief_the_developer_follows(wired, session_factory) -
     assert "Меньше тапов" in prompt
 
 
+@pytest.mark.parametrize(("created_by", "kept"), [("feedback", True), (None, False)])
+async def test_pm_reads_a_principle_only_in_the_owners_correction(wired, session_factory, created_by, kept) -> None:
+    ctx, _, _ = wired
+    data = {"status": "done", "brief": "b", "principle": "Сначала общий вид, детали потом"}
+    FakePM.result = ClaudeResult(ok=True, summary="", data=data)
+    t = await new_task(session_factory, created_by=created_by, metadata_={"pm": True})
+    await develop(ctx, t.id, "developer-1")
+
+    principle = (await reload(session_factory, t.id)).metadata_.get("principle")
+    expected = {"text": "Сначала общий вид, детали потом", "state": "proposed"}
+    assert principle == (expected if kept else None)
+
+
 async def test_pm_rating_picks_the_developer_model(wired, session_factory) -> None:
     ctx, _, _ = wired
     FakePM.result = ClaudeResult(ok=True, summary="", data={"status": "done", "brief": "b", "complexity": "hard"})

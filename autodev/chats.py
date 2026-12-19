@@ -180,8 +180,7 @@ async def _new_task(session: AsyncSession, chat: Chat, proposal: dict) -> Applie
 
 
 def _remember(project: Project, proposal: dict) -> Applied:
-    line = f"- {' '.join(proposal['description'].split())}"
-    project.principles = f"{(project.principles or '').rstrip()}\n{line}".strip()
+    pm.remember(project, proposal["description"])
     return Applied(f"Принцип добавлен в проект {project.name}: PM учтёт его в следующих задачах")
 
 

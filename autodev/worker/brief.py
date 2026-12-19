@@ -20,6 +20,11 @@ SCHEMA: dict[str, Any] = {
             "«Не делаем», «Готово, когда» — shorter for a small task",
         },
         "complexity": {"type": "string", "enum": list(claude_models.COMPLEXITIES)},
+        "principle": {
+            "type": "string",
+            "description": "Only for the owner's correction: the general rule of their taste it shows, in Russian, "
+            "one sentence, when the principles and scenarios don't say it yet; else empty",
+        },
         "summary": {"type": "string", "description": "When blocked: why"},
     },
     "required": ["status", "brief"],
