@@ -13,13 +13,15 @@ export function ScenariosCard({ project }: { project: Project }) {
   if (!board) return null
   return (
     <Card className="space-y-4 p-4">
-      <div className="flex items-center gap-2">
-        <Route size={18} className="text-accent" />
-        <span className="font-semibold">Главные сценарии</span>
-        <span className="ml-auto text-xs text-muted">
-          {board.release ? `после ${board.release} · ` : ''}
-          {ago(board.at)}
-        </span>
+      <div>
+        <div className="flex items-center gap-2">
+          <Route size={18} className="text-accent" />
+          <span className="font-semibold">Главные сценарии</span>
+        </div>
+        <p className="mt-1 text-xs text-muted">
+          Как скаут прошёл их на stage {ago(board.at)}
+          {board.release ? `, после ${board.release}` : ''}
+        </p>
       </div>
       {board.scenarios.map((scenario, i) => {
         const shots = scenario.steps.filter((step) => step.shot)
@@ -37,7 +39,7 @@ export function ScenariosCard({ project }: { project: Project }) {
               </div>
             </div>
             {shots.length > 0 && (
-              <div className="no-scrollbar -mx-1 flex snap-x gap-2 overflow-x-auto px-1">
+              <div className="no-scrollbar -mx-1 flex snap-x items-start gap-2 overflow-x-auto px-1">
                 {shots.map((step, j) => (
                   <button
                     key={step.shot}
