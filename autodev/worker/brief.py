@@ -52,4 +52,4 @@ async def write(
         disallowed_tools=READ_ONLY,
     )
     await log("info", "📝 PM продумывает задачу")
-    return await runner.run(prompts.pm_brief(task, project, main, history), on_log=log, should_cancel=cancelled)
+    return await runner.run(prompts.pm_brief(task, project, main, history, cwd), on_log=log, should_cancel=cancelled)

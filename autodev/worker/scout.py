@@ -172,7 +172,7 @@ async def run(ctx: WorkerContext, project_id: str) -> None:
             schema=SCHEMA,
             disallowed_tools=READ_ONLY_WITH_SCRIPTS,
         )
-        prompt = prompts.scouting(project, known, history, limit, sys.executable, str(shots))
+        prompt = prompts.scouting(project, known, history, limit, sys.executable, str(shots), str(checkout))
 
         async def log(level: str, message: str, details: str | None = None) -> None:
             logger.info("scout %s: %s", project_id, message)

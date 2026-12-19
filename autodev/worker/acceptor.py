@@ -140,7 +140,7 @@ async def accept(ctx: WorkerContext, task_id: uuid.UUID) -> None:
         shots.mkdir(parents=True)
         checkout = root / "code"
         await clone_stage(project, checkout, ctx.env())
-        walk = prompts.newcomer_walk(main, children, project, sys.executable, str(shots))
+        walk = prompts.newcomer_walk(main, children, project, sys.executable, str(shots), str(checkout))
         walker = await _runner(ctx, main, project, checkout, WALK_SCHEMA)
         result = await walker.run(walk, on_log=log)
         if result.ok:

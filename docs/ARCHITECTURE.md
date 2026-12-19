@@ -90,7 +90,7 @@
    - first round of a task with the PM on (`autodev/pm.py`, `worker/brief.py`): a read-only PM session
      thinks the owner's request through — meaning, edge cases, where it lives in the UI, labels that
      match behaviour — and writes a brief (`metadata.brief`) from the code, the project's
-     `principles` and the owner's recent follow-ups and chat questions. It also rates the task
+     main scenarios and `principles` and the owner's recent follow-ups and chat questions. It also rates the task
      simple / normal / hard (`metadata.complexity`): the developer's model and effort follow the rating
      (`autodev/claude_models.py`; every role's pick is in the dashboard's settings, the owner's pick on
      the task or project wins). A failed brief doesn't stop the round. The PM is on by default (`Project.pm`); a task opts out with `metadata.pm = false`
@@ -98,7 +98,7 @@
      choice; QA fixes skip it
    - one Claude session with the system rules from `worker/prompts.py`. For a change a user sees
      they include the interface rules (`prompts.UI_RULES`: findable without instructions, shallow
-     navigation, a way back, one name per thing), shared with the PM, the reviewer and the scout, and
+     navigation, overview before details, a way back, one name per thing), shared with the PM, the reviewer and the scout, and
      the agent looks at its own screens in a phone-sized headless browser before it finishes
    - the session ends with `{status: done|blocked, summary}`. Out of time (`AUTODEV_CLAUDE_TIMEOUT`), it is
      resumed once for 10 minutes to commit what it has — `ClaudeRunner` does this for every agent
@@ -208,6 +208,13 @@ settings; a project started from scratch is created with it). Every agent gets t
 idea in its prompt; the scout measures the product against it. A finding's kind (`scout.KINDS`) says what
 it is: `bug`, `ux`, `feature` (the idea needs it and the product doesn't do it yet — never a new direction),
 `simplify` (the product is better without it), `tests`, `debt` (code a person can't easily read or change).
+
+The owner's main scenarios (`autodev/scenarios.py`: `USE_CASES.md` at the root of the project's repository —
+steps, the data they need, acceptance criteria) go into every agent's prompt next to the idea, read from the
+agent's own checkout (`prompts._owner_notes`). The scout walks each one end to end on stage before the rest
+of the app; a gap against a criterion comes first, and stage without the data a scenario needs (dozens of
+series, a long history) is its first finding: give stage that data. Chats, the planner and the changelog
+don't get them.
 
 - **Mode** (`Project.scout`): `propose` files findings as `proposed`, which `claim()` never picks up, until
   the owner approves (`queued`) or rejects them (`cancelled`, the reason in `metadata["scout"]["rejected"]`).

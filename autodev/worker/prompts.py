@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sys
 
-from autodev import pm, scaffold, scout
+from autodev import pm, scaffold, scenarios, scout
 from autodev.core.config import get_settings
 from autodev.core.models import Project, Task
 
@@ -33,6 +33,11 @@ UI_RULES = """\
 Interface rules, for everything a user sees:
 - A person who has never seen the app and has no instructions finds the feature
   and uses it. If it takes explaining, the interface is wrong, not the person.
+- Overview first, details next: a screen opens with what matters most at a
+  glance — short and complete, nothing crowding it; details open on the next
+  step, when asked for. Many things at once (dozens of series, rows, errors) are
+  shown together first — one chart, a summary sorted by how bad each is — not as
+  a list to open one by one.
 - Where it lives: where a user would look for it, inside the navigation the app
   already has — not a new top-level item for a detail, not a screen only one link
   leads to. What people come for most is one or two taps from the home screen;
@@ -113,7 +118,9 @@ Rules:
 )
 
 
-def initial(task: Task, project: Project, repo: dict, deps: list[Task], main: Task | None = None) -> str:
+def initial(
+    task: Task, project: Project, repo: dict, deps: list[Task], main: Task | None = None, checkout: str | None = None
+) -> str:
     parts = [
         f"# Task #{task.ticket_number}: {task.title}",
         "",
@@ -147,15 +154,26 @@ def initial(task: Task, project: Project, repo: dict, deps: list[Task], main: Ta
             "",
             brief.strip(),
         ]
-    parts += _owner_notes(project)
+    parts += _owner_notes(project, checkout)
     return "\n".join(parts)
 
 
-def _owner_notes(project: Project) -> list[str]:
-    """What the owner told every agent about the project: its idea, their taste, extra instructions."""
+def _owner_notes(project: Project, checkout: str | None = None) -> list[str]:
+    """What the owner told every agent about the project: its idea, main scenarios (from *checkout*),
+    their taste, extra instructions."""
     parts = []
     if project.idea:
         parts += ["", "## The owner's idea of the product", project.idea.strip()]
+    main_scenarios = scenarios.read(checkout) if checkout else None
+    if main_scenarios:
+        parts += [
+            "",
+            f"## The owner's main scenarios ({scenarios.FILE} in the repository)",
+            "What the product is for. Their acceptance criteria come before everything else: a change that",
+            "makes a step of them harder or less clear is a regression, whatever it adds.",
+            "",
+            main_scenarios,
+        ]
     if project.principles:
         parts += ["", "## The owner's product principles", project.principles.strip()]
     if project.instructions:
@@ -226,11 +244,18 @@ def out_of_time(main: Task | None = None) -> str:
 
 
 def fix_fresh(
-    kind: str, details: str, task: Task, project: Project, repo: dict, deps: list[Task], main: Task | None = None
+    kind: str,
+    details: str,
+    task: Task,
+    project: Project,
+    repo: dict,
+    deps: list[Task],
+    main: Task | None = None,
+    checkout: str | None = None,
 ) -> str:
     """Fix prompt when the original session can't be resumed: restate the task first."""
     return (
-        initial(task, project, repo, deps, main)
+        initial(task, project, repo, deps, main, checkout)
         + "\n\n## Current state\nThis branch already contains earlier work on this task "
         + f"(see `git log origin/{project.base_branch}..HEAD`).\n\n"
         + fix(kind, details, task, project)
@@ -313,6 +338,9 @@ How to work:
   on stage. Read it (and the stage site with curl) to see what exists: the data
   model, the screens, the navigation, the words the UI already uses. Never edit
   files, commit, push or change anything.
+- Find where the task sits in the owner's main scenarios below, if given: build
+  it so that their steps stay short and their acceptance criteria hold, and put
+  the criteria it touches into «Готово, когда».
 - Read the owner's recent corrections and questions below: they show what this
   owner cares about. Apply that taste to this task before they have to say it.
 - Decide, don't ask. Where the request is ambiguous, pick what is simplest and
@@ -348,7 +376,7 @@ get subtly wrong; normal — everything else. When unsure, rate it higher.
 )
 
 
-def pm_brief(task: Task, project: Project, main: Task | None, history: list[str]) -> str:
+def pm_brief(task: Task, project: Project, main: Task | None, history: list[str], checkout: str) -> str:
     """Prompt for the PM's brief on a new task (or a follow-up of *main*)."""
     parts = [
         f"# Task #{task.ticket_number}: {task.title}",
@@ -374,7 +402,7 @@ def pm_brief(task: Task, project: Project, main: Task | None, history: list[str]
     if history:
         parts += ["", "## The owner's recent corrections and questions in this project (oldest first)"]
         parts += [f"- {line}" for line in history]
-    parts += _owner_notes(project)
+    parts += _owner_notes(project, checkout)
     parts += ["", 'Return status "done" and the brief.']
     return "\n".join(parts)
 
@@ -405,7 +433,8 @@ How to work:
      framework or the existing code does it in a line. Name what to delete or
      replace with what.
   4. The user's flow: if the same goal can be reached with fewer steps, screens,
-     settings or concepts within what the owner asked, say how. For a change a
+     settings or concepts within what the owner asked, say how; a step of the
+     owner's main scenarios made harder is a finding. For a change a
      user sees, check the interface rules below in the code: where the new screen
      or control sits in the navigation, how one gets there and back, its names.
   5. Naming and readability: every name (function, variable, field, UI label)
@@ -429,7 +458,7 @@ fix — each one the whole instruction for the developer.
 )
 
 
-def code_review(task: Task, project: Project, asked: str, done: str, earlier: str) -> str:
+def code_review(task: Task, project: Project, asked: str, done: str, earlier: str, checkout: str) -> str:
     """Prompt for the reviewer's look at the branch: *asked* is the owner's change request of this
     round, if any, *done* the developer's summary, *earlier* the reviewer's previous findings."""
     parts = [
@@ -449,7 +478,7 @@ def code_review(task: Task, project: Project, asked: str, done: str, earlier: st
         parts += ["", "## Product brief from the PM", brief.strip()[:6000]]
     if earlier:
         parts += ["", "## Your findings from the previous look (check they are fixed)", earlier]
-    parts += _owner_notes(project)
+    parts += _owner_notes(project, checkout)
     return "\n".join(parts)
 
 
@@ -492,8 +521,9 @@ it shows the one path they had in mind.
   empty, long and wrong input; the same tap twice; Back and reload halfway; a
   screen opened by its link; cancelling in the middle; the screens next to the
   change that it could have broken.
-- Check the brief's acceptance criteria one by one, and the owner's product
-  principles.
+- Check the brief's acceptance criteria one by one, the owner's product
+  principles, and the acceptance criteria of the owner's main scenarios that the
+  change touches, walking those scenarios through the changed part.
 - Check the interface rules below on every screen the change touches and on the
   way to it.
 
@@ -535,7 +565,7 @@ Step 2 returns:
 )
 
 
-def newcomer_walk(main: Task, children: list[Task], project: Project, python: str, shots: str) -> str:
+def newcomer_walk(main: Task, children: list[Task], project: Project, python: str, shots: str, checkout: str) -> str:
     """Step 1 of the PM's test of a main task on stage: only what the owner asked.
 
     The brief, the developer's summary and the test plan say where things are, so they wait for
@@ -556,7 +586,7 @@ def newcomer_walk(main: Task, children: list[Task], project: Project, python: st
     for child in children:
         if child.created_by in pm.OWNER_FOLLOW_UPS:
             parts += ["", "## Then the owner asked", _asked(child)]
-    parts += _owner_notes(project)
+    parts += _owner_notes(project, checkout)
     return "\n".join(parts)
 
 
@@ -600,10 +630,13 @@ every finding costs real work and real review time.
 How to work, in this order:
 1. If a stage URL is given, start there, however small the project looks. Open it
    in a real headless browser with a phone-sized viewport (390×844, touch) and go
-   through the main scenarios the way the owner would. Use Python Playwright with
-   the interpreter given below; write small scripts and run them. Save screenshots
-   as PNG into the screenshots directory given below (01-….png, 02-….png, at most
-   8) and look at them (Read the PNG). Reading the code doesn't replace this: a
+   through the main scenarios the way the owner would. When the owner's main
+   scenarios are given below, walk each of them end to end first, step by step as
+   written, and hold every acceptance criterion against what is on screen; the
+   rest of the app comes after. Use Python Playwright with the interpreter given
+   below; write small scripts and run them. Save screenshots as PNG into the
+   screenshots directory given below (01-….png, 02-….png, at most 12) and look at
+   them (Read the PNG). Reading the code doesn't replace this: a
    project isn't checked until you have seen it on screen. Change nothing on stage
    beyond the data a normal user would create. Only if stage can't be reached or
    needs a login you don't have, say so in the summary and work from the code.
@@ -611,7 +644,13 @@ How to work, in this order:
    stage branch. Run its tests if that helps. Never edit tracked files, commit or
    push.
 
-What counts, most important first:
+What counts, most important first. A gap between the product and an acceptance
+criterion of the owner's main scenarios comes before anything else of its kind.
+A scenario can only be judged on the data it describes (dozens of series, a long
+history, many users): when stage doesn't have such data, that is your first
+finding — kind tests: give stage that data the way the project already makes
+test data (a seed, a generator, a fixture), so that every agent sees what the
+owner will.
 - bug: something broken or wrong for the user, or data that can be lost;
 - ux: a dead end, a confusing label, something that doesn't fit a phone, a label
   or icon that doesn't match what happens, a broken interface rule (below) that
@@ -623,7 +662,8 @@ What counts, most important first:
 - simplify: something the product is better without — a screen, setting, option
   or step that doesn't serve the idea, two ways to do one thing, text nobody
   needs. Say what goes or what merges into what, and what the user does instead;
-- tests: an important scenario with nothing guarding it;
+- tests: an important scenario with nothing guarding it, or stage without the
+  data to see a main scenario as its users will;
 - debt: code a person can't easily read or safely change — dead code, the same
   logic in several places, a file or function doing several jobs, a name that
   says something other than what the code does, a README or CLAUDE.md that no
@@ -657,7 +697,9 @@ Return:
 )
 
 
-def scouting(project: Project, known: list[Task], history: list[str], limit: int, python: str, shots: str) -> str:
+def scouting(
+    project: Project, known: list[Task], history: list[str], limit: int, python: str, shots: str, checkout: str
+) -> str:
     """Prompt for the scout's pass over a project."""
     parts = [
         f"# Scout project {project.name}",
@@ -678,7 +720,7 @@ def scouting(project: Project, known: list[Task], history: list[str], limit: int
     if history:
         parts += ["", "## What the owner corrected and asked about lately"]
         parts += [f"- {item}" for item in history]
-    parts += _owner_notes(project)
+    parts += _owner_notes(project, checkout)
     return "\n".join(parts)
 
 

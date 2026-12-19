@@ -281,9 +281,9 @@ async def _run_agent(ctx, task, project, repo, deps, fix, existing, cwd, log, ca
         await log("warning", "Previous session is gone — starting a fresh one")
 
     if fix and existing:
-        prompt = prompts.fix_fresh(fix.get("kind", ""), fix.get("details", ""), task, project, repo, deps, main)
+        prompt = prompts.fix_fresh(fix.get("kind", ""), fix.get("details", ""), task, project, repo, deps, main, cwd)
     else:
-        prompt = prompts.initial(task, project, repo, deps, main)
+        prompt = prompts.initial(task, project, repo, deps, main, cwd)
         if fix and fix.get("details"):
             prompt += "\n\n## Notes from the previous attempt\n" + fix["details"]
     await log("info", f"🧠 Agent started: {runner.model or 'CLI default'} · {runner.effort or 'default effort'}")

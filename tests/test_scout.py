@@ -62,6 +62,7 @@ def ctx(monkeypatch, tmp_path, session_factory):
     git("init", "-q", "--bare", "-b", "stage", str(bare), cwd=tmp_path)
     git("init", "-q", "-b", "stage", str(seed), cwd=tmp_path)
     (seed / "app.txt").write_text("app")
+    (seed / "USE_CASES.md").write_text("# Сценарии\n\nКупить в один тап: от главной до оплаты.")
     git("add", "-A", cwd=seed)
     git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init", cwd=seed)
     git("remote", "add", "origin", str(bare), cwd=seed)
@@ -419,6 +420,7 @@ async def test_prompt_knows_the_idea_tasks_rejections_and_principles(ctx, projec
     assert "Тёмная тема — REJECTED by the owner: не нужна" in prompt
     assert "Меньше настроек" in prompt
     assert "Магазин одной кнопки" in prompt
+    assert "Купить в один тап: от главной до оплаты." in prompt  # USE_CASES.md of the stage branch
 
 
 @pytest.mark.parametrize("kind", ["feature", "simplify"])
