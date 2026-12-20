@@ -139,24 +139,27 @@ export function ProjectForm({
         <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="С чего начать">
           {[
             { label: 'Подключить репозиторий', value: null },
-            { label: 'Создать с нуля', value: { private: true, brief: '' } },
-          ].map((mode) => (
-            <button
-              key={mode.label}
-              type="button"
-              role="radio"
-              aria-checked={(newRepo !== null) === (mode.value !== null)}
-              onClick={() => setNewRepo(mode.value)}
-              className={cx(
-                'rounded-full border px-3 py-1.5 text-sm',
-                (newRepo !== null) === (mode.value !== null)
-                  ? 'border-accent bg-accent text-accent-fg'
-                  : 'border-line bg-surface text-muted',
-              )}
-            >
-              {mode.label}
-            </button>
-          ))}
+            { label: 'Создать с нуля', value: { private: true, brief: '', game: false } },
+            { label: 'Создать игру', value: { private: true, brief: '', game: true } },
+          ].map((mode) => {
+            const chosen = (newRepo !== null) === (mode.value !== null) && newRepo?.game === mode.value?.game
+            return (
+              <button
+                key={mode.label}
+                type="button"
+                role="radio"
+                aria-checked={chosen}
+                // What is typed already stays when the owner changes their mind about the kind.
+                onClick={() => setNewRepo(mode.value && { ...mode.value, ...(newRepo && { private: newRepo.private, brief: newRepo.brief }) })}
+                className={cx(
+                  'rounded-full border px-3 py-1.5 text-sm',
+                  chosen ? 'border-accent bg-accent text-accent-fg' : 'border-line bg-surface text-muted',
+                )}
+              >
+                {mode.label}
+              </button>
+            )
+          })}
         </div>
       )}
 
@@ -182,12 +185,20 @@ export function ProjectForm({
 
       {newRepo && (
         <Field
-          label="Идея продукта"
-          hint="Что это и для кого, своими словами. Она же станет первой задачей: агент выберет стек и заложит каркас — код, тесты, CI, CLAUDE.md."
+          label={newRepo.game ? 'Идея игры' : 'Идея продукта'}
+          hint={
+            newRepo.game
+              ? 'Один абзац: что делает игрок и чем это интересно. Она же станет первой задачей: агент соберёт на Godot играбельный прототип из простых фигур и выложит на stage — ссылка откроется в браузере телефона.'
+              : 'Что это и для кого, своими словами. Она же станет первой задачей: агент выберет стек и заложит каркас — код, тесты, CI, CLAUDE.md.'
+          }
         >
           <textarea
             rows={5}
-            placeholder="Сервис заметок с тегами и поиском. Бэкенд на FastAPI, фронт на Next.js."
+            placeholder={
+              newRepo.game
+                ? 'Раннер: квадрат бежит сам, касание — прыжок через препятствия. Скорость растёт, счёт — сколько пробежал.'
+                : 'Сервис заметок с тегами и поиском. Бэкенд на FastAPI, фронт на Next.js.'
+            }
             value={newRepo.brief}
             onChange={(e) => setNewRepo({ ...newRepo, brief: e.target.value })}
             className={inputClass}

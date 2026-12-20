@@ -87,6 +87,35 @@ class TestDeliveryHelpers:
         assert pr == {"number": 3}
         assert get.call_args.kwargs["params"]["head"] == "acme:autodev/1-x"
 
+    async def test_commit_files_is_one_commit_on_top_of_the_branch(self):
+        gh = make_client()
+        with (
+            patch.object(
+                gh._client,
+                "get",
+                new=AsyncMock(
+                    side_effect=[
+                        make_response(200, {"object": {"sha": "parent1"}}),
+                        make_response(200, {"tree": {"sha": "tree0"}}),
+                    ]
+                ),
+            ),
+            patch.object(
+                gh._client,
+                "post",
+                new=AsyncMock(side_effect=[make_response(201, {"sha": "tree1"}), make_response(201, {"sha": "c1"})]),
+            ) as post,
+            patch.object(gh._client, "patch", new=AsyncMock(return_value=make_response(200, {}))) as moved,
+        ):
+            files = {"run.sh": ("#!/bin/sh\n", True), "docs/a.md": ("a", False)}
+            assert await gh.commit_files(files, "Template", "stage") == "c1"
+        tree, commit = (call.kwargs["json"] for call in post.call_args_list)
+        assert tree["base_tree"] == "tree0"
+        assert [(e["path"], e["mode"]) for e in tree["tree"]] == [("run.sh", "100755"), ("docs/a.md", "100644")]
+        assert commit == {"message": "Template", "tree": "tree1", "parents": ["parent1"]}
+        assert moved.call_args.args[0] == "/repos/owner/repo/git/refs/heads/stage"
+        assert moved.call_args.kwargs["json"] == {"sha": "c1"}
+
     async def test_find_open_pr_none(self):
         client = make_client("acme/shop")
         with patch.object(client._client, "get", new=AsyncMock(return_value=make_response(200, []))):

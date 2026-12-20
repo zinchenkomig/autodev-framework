@@ -1,0 +1,5 @@
+.godot/
+build/
+# The test framework is fetched by run_tests.sh, not committed.
+addons/gut/
+*.tmp

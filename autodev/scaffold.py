@@ -5,7 +5,8 @@ cluster with one shared chart (hetzner-gitops: ``charts/project``): a repo with
 ``deploy/values.yaml`` gets a stage (branch stage) and a prod (branch main), each
 running ``ghcr.io/<org>/<repo>:<sha of the branch head>``. This module holds what
 a new repo needs to fit that: the image workflow committed at creation and the
-scaffold task that tells the agent the rest of the contract.
+scaffold task that tells the agent the rest of the contract. A game starts from a
+template that fits it already (``autodev/games.py``), so its first task is the game.
 """
 
 from __future__ import annotations
@@ -168,4 +169,25 @@ def task_description(brief: str, with_deploy: bool) -> str:
         ]
     else:
         lines.append("Деплой на stage не настраивай, если об этом не сказано выше.")
+    return "\n".join(lines)
+
+
+def game_task_description(brief: str) -> str:
+    """The first task of a game started from the template: the whole prototype in one pass."""
+    lines = [
+        brief.strip(),
+        "",
+        "---",
+        "Репозиторий создан из шаблона игры на Godot (см. CLAUDE.md): проект под телефон, Web-экспорт, тесты, "
+        "Dockerfile и деплой уже настроены, а на месте игры — заготовка: квадрат, прыгающий по касанию.",
+        "Это первая задача проекта — за один проход собери играбельный прототип описанной игры:",
+        "- весь основной цикл: начало, сама игра, проигрыш (или победа), счёт и новая игра одним касанием;",
+        "- только простые фигуры и цвета: без графики, звука, меню и настроек;",
+        "- все числа, от которых зависит ощущение от игры, — в `balance.json`;",
+        "- автоигра (`?autoplay`) сама проходит весь цикл: играет, набирает очки, проигрывает, начинает заново;",
+        "- правила игры покрыты тестами;",
+        "- заготовку замени целиком (код, тесты, числа), дай игре имя в `project.godot` и в README;",
+        "- перепиши `USE_CASES.md` под эту игру: те же сценарии её словами и с её критериями; строку о стадии оставь.",
+        "Стек не меняй: Godot и то, что уже есть в шаблоне. Изменилась структура — обнови CLAUDE.md.",
+    ]
     return "\n".join(lines)
