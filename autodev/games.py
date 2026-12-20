@@ -5,6 +5,10 @@ browser. A game started from scratch gets the template in ``templates/game`` as 
 a Godot project set up for a phone, its Web export, tests and deploy — so the first task builds the
 game, not the setup. The template pins Godot (``.godot-version``) and carries the script that
 fetches it (``godot.sh``), so the worker, CI and the image all build with one version.
+
+Nothing in a project's settings says it is a game: the repository does (``is_game``), so a Godot
+repository connected by hand is treated the same. Agents working on one get the game rules of
+``worker/prompts.py``.
 """
 
 from __future__ import annotations
@@ -15,6 +19,11 @@ from pathlib import Path
 TEMPLATE = Path(__file__).parent / "templates" / "game"
 #: What running Godot or the tests leaves in a project; never part of the template.
 _GENERATED = {".godot", "build", "addons"}
+
+
+def is_game(checkout: str | Path) -> bool:
+    """True if the repository checked out at *checkout* is a Godot project."""
+    return (Path(checkout) / "project.godot").is_file()
 
 
 def template() -> dict[str, tuple[str, bool]]:
