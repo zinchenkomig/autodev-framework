@@ -9,7 +9,10 @@ WorkingDirectory=/opt/autodev
 EnvironmentFile=/etc/autodev/worker.env
 Environment=HOME=/root
 Environment=PATH=/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-# --no-sync: the env is prepared by autodev-update.sh (with the qa extra).
+# The env is prepared by autodev-update.sh (with the qa extra). It is synced again before each
+# start, so a venv that something damaged or replaced is repaired by a restart ("-": start anyway
+# if the sync fails, e.g. offline). The worker exits by itself when its venv is replaced.
+ExecStartPre=-/root/.local/bin/uv sync -q --frozen --no-dev --extra qa
 ExecStart=/root/.local/bin/uv run --no-sync python -m autodev
 Restart=always
 RestartSec=10
