@@ -24,6 +24,10 @@ logger = logging.getLogger(__name__)
 
 FAILED_CONCLUSIONS = {"failure", "timed_out", "action_required", "startup_failure"}
 OK_CONCLUSIONS = {"success", "neutral", "skipped"}
+#: A check that was stopped before it could say anything: its job ran into the time limit, the runner was
+#: lost. On a commit's latest run that is not a pass: a suite that outgrew its limit once ended like this
+#: on every pull request for three days, and everything merged unchecked.
+NO_VERDICT = {"cancelled"}
 #: ``Task.created_by`` of the task that fixes stage's red checks after a release failed on them.
 RELEASE_FIX = "release"
 #: How long a release waits for its changelog (autodev/worker/changelog.py) before it goes out without.
@@ -56,7 +60,9 @@ def summarize_checks(runs: list[dict]) -> tuple[str, list[dict]]:
         if name not in latest or (run.get("started_at") or "") > (latest[name].get("started_at") or ""):
             latest[name] = run
     failed = [
-        r for r in latest.values() if r.get("status") == "completed" and r.get("conclusion") in FAILED_CONCLUSIONS
+        r
+        for r in latest.values()
+        if r.get("status") == "completed" and r.get("conclusion") in FAILED_CONCLUSIONS | NO_VERDICT
     ]
     if failed:
         return "failed", failed
@@ -75,9 +81,16 @@ async def migrations_clash(gh: GitHubClient, repo: str, base: str, head: str) ->
     return True
 
 
+def _conclusion(check: dict) -> str:
+    """The check's conclusion as the agent that fixes it should read it."""
+    if check.get("conclusion") in NO_VERDICT:
+        return f"{check['conclusion']} (stopped before it finished, e.g. by the job's time limit; it has to finish and pass)"
+    return str(check.get("conclusion"))
+
+
 def _describe_checks(failed: list[dict]) -> str:
     return "\n".join(
-        f"- {r.get('name')}: {r.get('conclusion')} — {r.get('html_url') or r.get('details_url') or ''}"
+        f"- {r.get('name')}: {_conclusion(r)} — {r.get('html_url') or r.get('details_url') or ''}"
         + (f"\n  {(r.get('output') or {}).get('summary', '')[:500]}" if (r.get("output") or {}).get("summary") else "")
         for r in failed
     )
@@ -193,7 +206,7 @@ class Delivery:
                 await self.wait_for_actions(task, refusal)
                 return
             details = "\n".join(
-                f"- {r.get('name')}: {r.get('conclusion')} — {r.get('html_url') or r.get('details_url') or ''}"
+                f"- {r.get('name')}: {_conclusion(r)} — {r.get('html_url') or r.get('details_url') or ''}"
                 + (
                     f"\n  {(r.get('output') or {}).get('summary', '')[:500]}"
                     if (r.get("output") or {}).get("summary")
@@ -202,12 +215,19 @@ class Delivery:
                 for r in failed
             )
             head = pr["head"]["sha"]
-            if (task.metadata_ or {}).get(FIX_HEAD) == head and await self.ctx.outage.second_chance(
+            stopped = all(r.get("conclusion") in NO_VERDICT for r in failed)
+            if (stopped or (task.metadata_ or {}).get(FIX_HEAD) == head) and await self.ctx.outage.second_chance(
                 gh, task.repo, failed
             ):
-                # The last round committed nothing: the agent found no fault in the code (a runner that
-                # died, a flaky test). The same red run would only burn the next round in seconds.
-                await self.store.log(task.id, "🔁 Агент не нашёл ошибки в коде — перезапускаю упавшие проверки")
+                # Checks that were only stopped may have lost their runner. Or the last round committed
+                # nothing: the agent found no fault in the code (a runner that died, a flaky test), and
+                # the same red run would only burn the next round in seconds.
+                await self.store.log(
+                    task.id,
+                    "🔁 Проверки оборвались без результата — перезапускаю"
+                    if stopped
+                    else "🔁 Агент не нашёл ошибки в коде — перезапускаю упавшие проверки",
+                )
                 await self.store.update(task.id, status_changed_at=datetime.now(UTC))
                 return
             await self.schedule_fix(task, "ci", "Failing checks:\n" + details, head=head)

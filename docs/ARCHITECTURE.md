@@ -132,6 +132,9 @@
    - a fix round that pushed no new commit (the agent found no fault: a runner died, a flaky test)
      gets the failed jobs run once more instead of another round on the same red run; the developer's
      pushed commit (`pushed_sha`) is what's judged, not a PR head GitHub hasn't updated yet.
+   - a check that ended `cancelled` (its job ran into the time limit, the runner was lost) gave no verdict
+     and is not green: its jobs run once more, and if they stop again it is a red check to fix. The same
+     holds for a release's PRs and its prod commit.
    - `AUTODEV_MAX_FIX_ATTEMPTS` caps the fix rounds.
 5. **Deploying**: the change counts as on stage when either
    - the repo's `version_url` reports a commit that contains the merge commit, or
