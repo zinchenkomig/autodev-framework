@@ -51,7 +51,9 @@ class FakeRunner:
         self.model, self.effort = model, effort
 
     async def run(self, prompt, *, resume=None, on_log=None, should_cancel=None):
-        FakeRunner.calls.append({"prompt": prompt, "resume": resume, "cwd": self.cwd, "model": self.model})
+        FakeRunner.calls.append(
+            {"prompt": prompt, "resume": resume, "cwd": self.cwd, "model": self.model, "effort": self.effort}
+        )
         if FakeRunner.behaviour:
             FakeRunner.behaviour(self.cwd)
         return FakeRunner.result
@@ -436,7 +438,7 @@ async def test_pm_reads_a_principle_only_in_the_owners_correction(wired, session
     assert principle == (expected if kept else None)
 
 
-async def test_pm_rating_picks_the_developer_model(wired, session_factory) -> None:
+async def test_pm_rating_picks_the_developer_tier(wired, session_factory) -> None:
     ctx, _, _ = wired
     FakePM.result = ClaudeResult(ok=True, summary="", data={"status": "done", "brief": "b", "complexity": "hard"})
     t = await new_task(session_factory, metadata_={"pm": True})
@@ -444,8 +446,9 @@ async def test_pm_rating_picks_the_developer_model(wired, session_factory) -> No
 
     t = await reload(session_factory, t.id)
     assert t.metadata_["complexity"] == "hard"
-    assert FakePM.calls[0]["model"] == "opus"  # the PM's own pick
-    assert FakeRunner.calls[0]["model"] == "claude-fable-5-2"  # the hard tier
+    pm_call, developer_call = FakePM.calls[0], FakeRunner.calls[0]
+    assert (pm_call["model"], pm_call["effort"]) == ("claude-opus-5-6", "medium")  # the PM's own pick
+    assert (developer_call["model"], developer_call["effort"]) == ("claude-opus-5-6", "xhigh")  # the hard tier
 
 
 async def test_pm_off_fixes_and_qa_skip_the_brief(wired, session_factory) -> None:
