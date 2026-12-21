@@ -8,6 +8,11 @@ Docker containers are children of the Docker daemon, so the mark doesn't reach t
 gets a `docker` wrapper first in PATH (``bin/docker``) that labels each container it creates, and
 Compose is given a project name with the mark. They are removed with their anonymous volumes:
 orphaned volumes of test databases once took 12 GB of the host's disk in two days.
+
+Files are nobody's children either. Logs, builds, screenshots, test databases and compile caches
+went to the shared /tmp and stayed: 15 GB in twelve days. So a session gets a temporary directory
+of its own as ``TMPDIR`` (:func:`make_tmp`), which is deleted with it (:func:`remove_tmp`), and a
+starting worker deletes the ones a killed worker left (:func:`sweep_tmp`).
 """
 
 from __future__ import annotations
@@ -15,7 +20,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import shutil
 import signal
+import tempfile
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -27,6 +34,8 @@ LABEL = "autodev.session"
 _BIN = Path(__file__).parent / "bin"
 _DOCKER_SECONDS = 60
 _GRACE_SECONDS = 3
+#: Short: Unix sockets (Postgres, Chromium) live under it, and their paths are limited to ~100 chars.
+_TMP_PREFIX = "ad-"
 
 
 def marked(mark: str) -> list[int]:
@@ -42,13 +51,44 @@ def marked(mark: str) -> list[int]:
     return found
 
 
-def env(mark: str) -> dict[str, str]:
-    """What a session's environment needs for its leftovers to be found afterwards."""
-    return {
+def env(mark: str, tmp: str | None = None) -> dict[str, str]:
+    """What a session's environment needs for its leftovers to be found afterwards.
+
+    *tmp*: the session's own temporary directory (:func:`make_tmp`).
+    """
+    found = {
         MARK: mark,
         "PATH": f"{_BIN}{os.pathsep}{os.environ.get('PATH', os.defpath)}",
         "COMPOSE_PROJECT_NAME": f"autodev-{mark}",
     }
+    if tmp:
+        # Node keeps its compile cache in the temporary directory by default, but say so: one
+        # shared cache had grown to 5 GB.
+        found |= {"TMPDIR": tmp, "TMP": tmp, "TEMP": tmp, "NODE_COMPILE_CACHE": f"{tmp}/node-compile-cache"}
+    return found
+
+
+def make_tmp() -> str:
+    """A temporary directory for one session; open like /tmp, since agents start databases as other users."""
+    path = tempfile.mkdtemp(prefix=_TMP_PREFIX)
+    os.chmod(path, 0o1777)
+    return path
+
+
+def remove_tmp(path: str) -> None:
+    if Path(path).name.startswith(_TMP_PREFIX):
+        shutil.rmtree(path, ignore_errors=True)
+
+
+def sweep_tmp() -> int:
+    """Delete session directories left by a worker that was killed; call before any session starts."""
+    left = list(Path(tempfile.gettempdir()).glob(f"{_TMP_PREFIX}*"))
+    for path in left:
+        if path.is_dir() and not path.is_symlink():
+            remove_tmp(str(path))
+    if left:
+        logger.info("removed %d temporary director(ies) of earlier sessions", len(left))
+    return len(left)
 
 
 async def kill(mark: str) -> None:
