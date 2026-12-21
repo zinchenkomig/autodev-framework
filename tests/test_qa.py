@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import http.server
 import threading
 
@@ -29,9 +30,34 @@ PAGES = {
 }
 
 
+# What Godot's Web export looks like to the check: its loader, a canvas, and #status until the first frame.
+# This one starts in 0.3 s and, with ?autoplay, keeps drawing; {script} is what its "game script" does.
+GAME = """<html><body><canvas id="canvas" width="390" height="844"></canvas><div id="status"></div><script>
+function Engine() {{}}
+setTimeout(() => {{
+  document.getElementById('status').remove();
+  {script}
+  if (location.search.includes('autoplay')) {{
+    const ctx = document.getElementById('canvas').getContext('2d');
+    let frame = 0;
+    setInterval(() => {{ ctx.clearRect(0, 0, 390, 844); ctx.fillText(String(frame++), 50, 100); }}, 20);
+  }}
+}}, 300);
+</script></body></html>"""
+STUCK = """<html><body><canvas id="canvas"></canvas><div id="status"><div id="status-notice">WebGL2 not
+available</div></div><script>function Engine() {}</script></body></html>"""
+
+PAGES |= {
+    "/game/": GAME.format(script="").encode(),
+    "/frozen/": GAME.replace("includes('autoplay')", "includes('never')").format(script="").encode(),
+    "/script-error/": GAME.format(script="console.error('SCRIPT ERROR: Invalid call in main.gd');").encode(),
+    "/stuck/": STUCK.encode(),
+}
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):  # noqa: N802
-        body = PAGES.get(self.path)
+        body = PAGES.get(self.path.split("?")[0])
         self.send_response(200 if body else 404)
         self.send_header("Content-Type", "text/html")
         self.end_headers()
@@ -59,6 +85,60 @@ async def test_check_stage_real_browser(site) -> None:
     assert any("boom" in p for p in broken.problems)
     assert missing.problems == ["HTTP 404"]
     assert not result.ok
+
+
+@pytest.fixture
+def quick_game(monkeypatch):
+    monkeypatch.setattr(qa, "FRAME_GAP_MS", 200)
+    monkeypatch.setattr(qa, "GAME_START_MS", 1_500)
+
+
+async def test_a_game_is_watched_playing_itself(site, quick_game) -> None:
+    pytest.importorskip("playwright")
+    result = await qa.check_stage([f"{site}/game/"])
+    if result.skipped:
+        pytest.skip(result.skipped)
+    game, run = result.pages
+    assert game.game and game.problems == [] and not game.frames
+    assert run.url == f"{site}/game/?autoplay" and run.problems == []
+    assert len(run.frames) == qa.FRAMES and len(set(run.frames)) == qa.FRAMES  # the picture moves
+    # The owner's message shows the game mid-run, not its first screen.
+    assert result.ok and result.picture == run.frames[qa.FRAMES // 2]
+
+
+async def test_a_game_that_does_not_play_is_a_problem(site, quick_game) -> None:
+    pytest.importorskip("playwright")
+    result = await qa.check_stage([f"{site}/frozen/", f"{site}/script-error/", f"{site}/stuck/"])
+    if result.skipped:
+        pytest.skip(result.skipped)
+    assert result.problems == [
+        f"{site}/frozen/?autoplay: the game stands still under ?autoplay: every frame of the run is the same",
+        f"{site}/script-error/: console error: SCRIPT ERROR: Invalid call in main.gd",
+        f"{site}/stuck/: the game didn't start in 1 s: WebGL2 not available",
+    ]
+    # A game is filmed once, and never one that doesn't start.
+    assert [p.url for p in result.pages if p.frames] == [f"{site}/frozen/?autoplay"]
+
+
+async def test_an_ordinary_page_is_not_a_game(site) -> None:
+    pytest.importorskip("playwright")
+    result = await qa.check_stage([f"{site}/"])
+    if result.skipped:
+        pytest.skip(result.skipped)
+    (page,) = result.pages
+    assert not page.game and result.picture == page.screenshot
+
+
+async def test_a_browser_that_hangs_is_a_skipped_check_not_a_stuck_delivery(monkeypatch) -> None:
+    pytest.importorskip("playwright")
+
+    async def hang(*args):
+        await asyncio.sleep(3600)
+
+    monkeypatch.setattr(qa, "_check_pages", hang)
+    monkeypatch.setattr(qa, "CHECK_TIMEOUT", 0.01)
+    result = await qa.check_stage(["https://stage"])
+    assert result.skipped == "the browser gave no result in 0.01 s" and result.ok
 
 
 async def test_a_network_blip_on_the_host_is_tried_again(monkeypatch) -> None:

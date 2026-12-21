@@ -63,7 +63,7 @@
 | `autodev/worker/workspace.py` | per-task clone at `$AUTODEV_WORKDIR/tasks/<task id>`; `clone_stage` for read-only agents |
 | `autodev/worker/delivery.py` | CI/merge/stage verification, fix rounds, release merging |
 | `autodev/worker/actions_outage.py` | jobs GitHub refused to start (billing): tell the owner once, start them again |
-| `autodev/worker/qa.py` | stage QA: a headless browser opens the changed pages |
+| `autodev/worker/qa.py` | stage QA: a headless browser opens the changed pages, and watches a game play itself |
 | `autodev/worker/cluster.py` | why a deploy didn't come up (for projects the cluster deploys) |
 | `autodev/worker/acceptor.py` | the PM tests a main task on stage before the owner is notified |
 | `autodev/worker/scout.py` | the scout's pass over a project |
@@ -316,6 +316,12 @@ and the scout get the game rules next to the owner's notes (`prompts.GAME` and t
 balance numbers); the developer plays the Web build before finishing; the PM on stage checks that it runs and
 plays and leaves fun to the owner; and while `USE_CASES.md` says the game is a prototype (the template's first
 line, changed by a task when the owner likes the game) nobody adds or asks for polish.
+
+Stage QA (`worker/qa.py`) knows a game by its page (Godot's loader and a canvas) and checks it as one: the
+engine has to start within a minute (the page's own notice says why if it can't), script errors in the console
+are problems, and the game is opened once more with `?autoplay` and filmed for four frames, 2.5 s apart. Frames
+that are all the same mean the game stands still: a problem like any other, so it becomes a fix task. The frames
+are the task's screenshots, the middle one goes into the owner's message (`QAResult.picture`).
 
 The template lives only on stage until the first release, so prod appears then, as for any project. Stage gets the
 template's image right away (a jumping square) and shows it until the prototype lands. Nothing is automated
