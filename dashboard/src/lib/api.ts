@@ -160,6 +160,8 @@ export type ProjectInput = Omit<Project, 'task_counts' | 'scout_run' | 'stage_lo
 export interface NewRepo {
   private: boolean
   brief: string
+  /** A mobile game: the repo starts from the Godot template, the first task is its prototype. */
+  game: boolean
 }
 
 export interface Release {

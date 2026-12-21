@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from autodev import scaffold, scout, secrets, versions
+from autodev import games, scaffold, scout, secrets, versions
 from autodev.api.database import get_session
 from autodev.api.routes.releases import ReleaseResponse, release_to_response
 from autodev.core.config import Effort, RepoSpec, get_settings
@@ -64,6 +64,8 @@ class NewRepo(BaseModel):
     private: bool = True
     # What to build. Becomes the project's idea and its first task: the agent lays the groundwork.
     brief: str = ""
+    # A mobile game: the repo starts from the Godot template, and the first task is its prototype.
+    game: bool = False
 
 
 class ProjectCreate(ProjectBody):
@@ -190,10 +192,14 @@ async def create_project(
     session.add(project)
     await session.flush()
     if body.new_repo is not None and body.new_repo.brief.strip():
+        game = body.new_repo.game
+        brief = body.new_repo.brief
         session.add(
             Task(
-                title="Каркас проекта",
-                description=scaffold.task_description(body.new_repo.brief, with_deploy=deployed),
+                title="Прототип игры" if game else "Каркас проекта",
+                description=scaffold.game_task_description(brief)
+                if game
+                else scaffold.task_description(brief, with_deploy=deployed),
                 project_id=project.id,
                 repo=body.repos[0].name,
                 created_by="dashboard",
@@ -220,10 +226,24 @@ async def _create_repo(body: ProjectBody, spec: NewRepo, deployed: bool) -> None
                 )
             for branch in sorted({body.base_branch, body.prod_branch} - {default}):
                 await gh.create_ref(f"refs/heads/{branch}", sha, name)
+            if spec.game:
+                # Only on stage: prod appears with the first release, like any project's.
+                await gh.commit_files(games.template(), "Godot game template", body.base_branch, name)
+                if deployed:
+                    await _build_template(gh, name, body.base_branch)
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code == 422 and "already exists" in exc.response.text:
                 raise HTTPException(409, f"{name} already exists on GitHub — connect it as an existing repo") from exc
             raise HTTPException(502, f"GitHub: {exc.response.status_code} {exc.response.text[:300]}") from exc
+
+
+async def _build_template(gh: GitHubClient, repo: str, branch: str) -> None:
+    """Stage shows the template's placeholder while the first task builds the game, instead of a pod
+    without an image. GitHub takes a moment to see a workflow that was just committed."""
+    for _ in range(3):
+        if await scaffold.build_image(gh, repo, branch, get_settings()):
+            return
+        await asyncio.sleep(2)
 
 
 async def _branch_sha(gh: GitHubClient, repo: str, branch: str) -> str:

@@ -241,6 +241,35 @@ class GitHubClient:
         response.raise_for_status()
         return response.json()["commit"]["sha"]
 
+    async def commit_files(
+        self, files: dict[str, tuple[str, bool]], message: str, branch: str, repo: str | None = None
+    ) -> str:
+        """Add or replace *files* (path -> (text, executable)) on *branch* in one commit.
+
+        Returns the commit SHA.
+        """
+        resolved = self._resolve_repo(repo)
+        parent = await self.get_branch_sha(branch, resolved)
+        commit = await self._client.get(f"/repos/{resolved}/git/commits/{parent}")
+        commit.raise_for_status()
+        entries = [
+            {"path": path, "mode": "100755" if executable else "100644", "type": "blob", "content": text}
+            for path, (text, executable) in files.items()
+        ]
+        tree = await self._client.post(
+            f"/repos/{resolved}/git/trees", json={"base_tree": commit.json()["tree"]["sha"], "tree": entries}
+        )
+        tree.raise_for_status()
+        created = await self._client.post(
+            f"/repos/{resolved}/git/commits",
+            json={"message": message, "tree": tree.json()["sha"], "parents": [parent]},
+        )
+        created.raise_for_status()
+        sha = created.json()["sha"]
+        moved = await self._client.patch(f"/repos/{resolved}/git/refs/heads/{branch}", json={"sha": sha})
+        moved.raise_for_status()
+        return sha
+
     # ------------------------------------------------------------------
     # CI / Check Runs
     # ------------------------------------------------------------------

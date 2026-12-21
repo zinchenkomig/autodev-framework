@@ -68,6 +68,13 @@ class FakeRepoGitHub:
         self.files = [*getattr(self, "files", []), (repo, branch, path)]
         return "wf1"
 
+    async def commit_files(self, files, message, branch, repo=None):
+        self.commits = [*getattr(self, "commits", []), (repo, branch, files)]
+        return "tpl1"
+
+    async def dispatch_workflow(self, workflow, ref, repo=None):
+        self.dispatched = [*getattr(self, "dispatched", []), (repo, ref, workflow)]
+
 
 async def test_create_project_in_deployed_org(client, monkeypatch) -> None:
     import autodev.api.routes.projects as projects_mod
@@ -121,6 +128,34 @@ async def test_create_project_from_scratch(client, monkeypatch) -> None:
     assert task["description"].startswith("Заметки с тегами и поиском") and "CLAUDE.md" in task["description"]
     # What to build outlives the first task: it is the project's idea.
     assert r.json()["idea"] == "Заметки с тегами и поиском"
+
+
+async def test_create_game(client, monkeypatch) -> None:
+    import autodev.api.routes.projects as projects_mod
+    from autodev.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "projects_org", "Apps-Org")
+    monkeypatch.setattr(get_settings(), "apps_domain", "example.com")
+    gh = FakeRepoGitHub()
+    monkeypatch.setattr(projects_mod, "GitHubClient", lambda token: gh)
+    idea = "Раннер: касание — прыжок"
+    body = {"id": "runner", "name": "Runner", "repos": [{"name": ""}], "new_repo": {"brief": idea, "game": True}}
+    r = await client.post("/api/projects/", json=body)
+    assert r.status_code == 201, r.text
+    assert r.json()["stage_url"] == "https://runner.stage.example.com" and r.json()["idea"] == idea
+
+    # The template goes to stage alone (prod appears with the first release), after the branches exist,
+    # and its image is built at once: stage shows the placeholder while the first task works.
+    ((repo, branch, files),) = gh.commits
+    assert (repo, branch) == ("Apps-Org/runner", "stage")
+    assert {"project.godot", "export_presets.cfg", "balance.json", "Dockerfile", "deploy/values.yaml"} <= set(files)
+    assert gh.refs == [("Apps-Org/runner", "refs/heads/stage", "wf1")]
+    assert gh.dispatched == [("Apps-Org/runner", "stage", "image.yml")]
+
+    (task,) = (await client.get("/api/tasks/", params={"project_id": "runner"})).json()
+    assert task["title"] == "Прототип игры"
+    assert task["description"].startswith(idea) and "balance.json" in task["description"]
+    assert "выбери стек" not in task["description"]
 
 
 async def test_create_project_from_scratch_without_brief(client, monkeypatch) -> None:

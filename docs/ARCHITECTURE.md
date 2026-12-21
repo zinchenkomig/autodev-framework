@@ -51,6 +51,7 @@
 | `autodev/autopilot.py` | the autopilot: when a batch is ready for prod, the count-down of releases |
 | `autodev/versions.py` | versions: release tags, opening one on the preview stage |
 | `autodev/scaffold.py` | projects started from scratch: the deploy contract and the first task |
+| `autodev/games.py`, `autodev/templates/game/` | games: the Godot template a new game's repository starts from |
 | `autodev/secrets.py` | project secrets, sealed into the repo's `deploy/secrets.yaml` |
 | `autodev/notify.py` | Telegram notifications |
 | **Worker** | |
@@ -290,6 +291,28 @@ repo to that commit (a release from before tags is tagged then) and starts its i
 `preview` at `https://<repo>-preview.stage.<AUTODEV_APPS_DOMAIN>` with a fresh database, from `deploy/values.yaml`,
 `values-stage.yaml`, `values-preview.yaml` and `secretEnv.preview`. Stage and prod don't change. Setting a stage
 secret also seals it for `p-<repo>-preview` (`autodev/secrets.py`), so a version gets stage's secrets.
+
+## Games
+
+A game is a project whose repository is a Godot project (`autodev/games.py`). «Создать игру» in the new-project
+form (`new_repo.game`) creates the repo as «Создать с нуля» does and then commits the template
+(`autodev/templates/game/`) to the stage branch, so the first task («Прототип игры»,
+`scaffold.game_task_description`) builds the game instead of the setup:
+
+- a Godot 4 project for a phone: portrait 720×1280 stretched to any screen, one-finger input, the Compatibility
+  renderer; a Web export preset without threads, so it runs in mobile Safari and Chrome with no special headers;
+- `balance.json` with every tunable number, the rules apart from drawing (`scripts/game.gd`), GUT tests of them;
+- `?autoplay`: the game plays itself, for checks and screenshots;
+- `Dockerfile`: tests, then the Web export, served by nginx under the deploy contract (`PORT`, `/healthz`,
+  `/version`); the pull-request CI is that same build;
+- `.godot-version` and `godot.sh`: the pinned Godot, downloaded on first use into `~/.cache/godot-pinned` — the
+  worker needs nothing installed, and the agent, CI and the image build with one version;
+- `USE_CASES.md` as play scenarios, `CLAUDE.md` with the conventions.
+
+The template lives only on stage until the first release, so prod appears then, as for any project. Stage gets the
+template's image right away (a jumping square) and shows it until the prototype lands. Nothing is automated
+towards the app stores: the owner exports for Android and iOS by hand, so the repository stays a plain Godot
+project.
 
 ## Chats
 

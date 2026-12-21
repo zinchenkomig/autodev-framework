@@ -1,0 +1,5 @@
+# What the platform (hetzner-gitops charts/project) needs to know to run the image.
+# nginx with static files needs little.
+resources:
+  requests: { cpu: 10m, memory: 32Mi }
+  limits: { memory: 128Mi }

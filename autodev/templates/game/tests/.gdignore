@@ -1,0 +1,1 @@
+# Godot skips a folder with this file: the tests are not part of the game and never get into an export.

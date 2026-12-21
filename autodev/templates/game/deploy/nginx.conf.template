@@ -1,0 +1,22 @@
+# nginx fills in ${PORT} and ${GIT_SHA} from the environment when the container starts.
+server {
+    listen ${PORT};
+    root /usr/share/nginx/html;
+
+    # The export's files keep their names from build to build, so the browser asks every time
+    # whether they changed: a new version reaches the phone at once, an unchanged one costs nothing.
+    add_header Cache-Control "no-cache";
+    # The engine is 40 MB as is and 9 MB gzipped; the .gz files are made at build time.
+    gzip_static on;
+
+    location = /healthz {
+        default_type text/plain;
+        return 200 "ok";
+    }
+
+    # AutoDev reads it to see that a commit has reached stage.
+    location = /version {
+        default_type application/json;
+        return 200 '{"sha": "${GIT_SHA}"}';
+    }
+}
