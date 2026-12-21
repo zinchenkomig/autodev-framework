@@ -38,7 +38,7 @@
 | `autodev/core/models.py` | `Project`, `Task` (statuses), `Release`, chats, logs |
 | `autodev/core/config.py` | env `Settings`, `autodev.yaml` schema |
 | `autodev/core/claude.py` | `ClaudeRunner`: one SDK session, log streaming, structured result, rate limits, host guard |
-| `autodev/core/leftovers.py` | kill the servers and databases a session left running |
+| `autodev/core/leftovers.py` | remove what a session left behind: servers, databases, Docker containers with their volumes |
 | `autodev/core/shell.py` | run a command or a script, git credentials |
 | **Rules shared by the API and the worker** | |
 | `autodev/claude_models.py` | each agent role's model and effort; the developer's by the PM's rating of the task |

@@ -1,0 +1,17 @@
+#!/bin/sh
+# `docker` as agents' sessions see it (first in their PATH, see autodev/core/leftovers.py).
+# Containers are started by the Docker daemon, not by the session, so the session's mark in the
+# environment never reaches them. This labels every container the session creates, so the worker
+# can remove it afterwards, and makes `docker rm` take the container's anonymous volumes with it
+# (a test Postgres leaves 1.4 GB behind otherwise).
+here=$(cd "$(dirname "$0")" && pwd)
+PATH=$(printf '%s' "$PATH" | tr ':' '\n' | grep -vxF "$here" | paste -sd: -)
+export PATH
+if [ -n "$AUTODEV_SESSION_MARK" ]; then
+  [ "$1" = container ] && [ $# -ge 2 ] && shift
+  case "$1" in
+    run|create) cmd=$1; shift; exec docker "$cmd" --label "autodev.session=$AUTODEV_SESSION_MARK" "$@" ;;
+    rm) shift; exec docker rm -v "$@" ;;
+  esac
+fi
+exec docker "$@"

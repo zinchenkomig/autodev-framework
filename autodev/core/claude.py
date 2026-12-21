@@ -238,7 +238,7 @@ class ClaudeRunner:
             permission_mode="bypassPermissions",
             system_prompt=system_prompt,
             setting_sources=["project"],  # the repo's CLAUDE.md and .claude/settings.json
-            env={"IS_SANDBOX": "1", **self.env, leftovers.MARK: self._mark},
+            env={"IS_SANDBOX": "1", **self.env, **leftovers.env(self._mark)},
             output_format={"type": "json_schema", "schema": self.schema},
             hooks={"PreToolUse": [HookMatcher(matcher="Bash", hooks=[_guard_hook])]},
             disallowed_tools=self.disallowed_tools,
