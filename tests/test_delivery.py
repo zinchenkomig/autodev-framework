@@ -72,7 +72,9 @@ def test_summarize_checks() -> None:
     # a re-run that passed supersedes the earlier failure
     rerun = [run("b", conclusion="failure", started="2026-01-01T00:00:00Z"), run("b", started="2026-01-01T01:00:00Z")]
     assert summarize_checks(rerun)[0] == "passed"
-    assert summarize_checks([run("a", conclusion="skipped"), run("c", conclusion="cancelled")])[0] == "passed"
+    assert summarize_checks([run("a", conclusion="skipped"), run("c", conclusion="neutral")])[0] == "passed"
+    # stopped by its time limit: no verdict is not a pass
+    assert summarize_checks([run("a"), run("c", conclusion="cancelled")])[0] == "failed"
 
 
 def test_extract_sha() -> None:
@@ -245,6 +247,32 @@ async def test_fix_round_that_changed_nothing_reruns_the_checks_instead_of_burni
     await d.check_pr(gh, t)
     t = await reload(session_factory, t.id)
     assert gh.rerun == [50] and t.status == TaskStatus.QUEUED and t.attempts == 2
+
+
+async def test_checks_stopped_by_their_time_limit_do_not_merge(session_factory, project, no_notifications) -> None:
+    """great_alerter, 2026-12-18..21: e2e outgrew its 20 minutes and ended cancelled on every pull request;
+    read as a pass, 85 of them merged and nine releases went out with the main flows unchecked."""
+    gh = FakeGitHub()
+    gh.add_pr(number=1, head_sha="h1")
+    stopped = {
+        **run("e2e", conclusion="cancelled"),
+        "id": 5,
+        "details_url": "https://github.com/acme/shop/actions/runs/50/job/5",
+    }
+    gh.check_runs["h1"] = [run("lint"), stopped]
+    t = await make_task(session_factory)
+    d = Delivery(ctx(session_factory, AUTODEV_MAX_FIX_ATTEMPTS=3))
+    await d.check_pr(gh, t)
+    t = await reload(session_factory, t.id)
+    assert gh.merged == [] and gh.rerun == [50]  # maybe a lost runner: one more run
+    assert t.status == TaskStatus.CI and t.attempts == 0
+
+    gh.check_runs["h1"] = [run("lint"), {**stopped, "id": 6}, stopped]  # stopped again: the code's to fix
+    await d.check_pr(gh, t)
+    t = await reload(session_factory, t.id)
+    assert gh.merged == [] and gh.rerun == [50]
+    assert t.status == TaskStatus.QUEUED and t.attempts == 1
+    assert "time limit" in t.metadata_["fix"]["details"]
 
 
 async def test_new_migrations_on_stage_are_checked_together_with_ours(session_factory, project) -> None:
