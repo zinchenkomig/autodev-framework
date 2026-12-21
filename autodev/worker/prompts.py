@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sys
 
-from autodev import pm, scaffold, scenarios, scout
+from autodev import games, pm, scaffold, scenarios, scout
 from autodev.core.config import get_settings
 from autodev.core.models import Project, Task
 
@@ -154,6 +154,7 @@ def initial(
             "",
             brief.strip(),
         ]
+    parts += _game_notes("developer", checkout)
     parts += _owner_notes(project, checkout)
     return "\n".join(parts)
 
@@ -179,6 +180,62 @@ def _owner_notes(project: Project, checkout: str | None = None) -> list[str]:
     if project.instructions:
         parts += ["", "## Project instructions", project.instructions.strip()]
     return parts
+
+
+GAME = """\
+A mobile game on Godot: portrait, played with one finger. Stage is its Web export,
+opened in a phone browser; `?autoplay` added to the address makes it play itself.
+The owner tries game ideas fast: they play the build and judge whether it is fun,
+and nobody can do that for them. The agents' job is that it runs and plays.
+While USE_CASES.md says the game is a prototype it stays a grey box — plain shapes
+and flat colours, no art, sound, effects, menus, settings or tutorial — and lacking
+them is never a fault. Every number that shapes how it feels lives in balance.json.
+Of the interface rules only what concerns a screen holds: clear without
+instructions, fits a phone. A game has no navigation.
+"""
+
+#: What each agent does differently for a game.
+GAME_ROLES = {
+    "pm": """\
+Your brief is a short game design note, with these sections instead of the usual
+ones: **Суть** — the core loop in two or three sentences: what the player does
+every few seconds and why that is interesting; **Управление** — what a tap, a hold
+or a swipe does, with one finger; **Победа и поражение** — how a run ends, what the
+score counts, how the next run starts; **Баланс** — the numbers that shape the feel,
+with starting values; **Не делаем**; **Готово, когда**. A tweak to a game that
+exists gets two or three lines.""",
+    "developer": """\
+CLAUDE.md has the commands. Before you finish, play it: run the tests, export for
+the Web, serve the build and open it at phone size — with `?autoplay`, and tapping
+the canvas yourself; take a screenshot every half-second or so and read them in
+order. The autoplay must still show the whole loop. The test plan is how to play:
+what to tap and what happens.""",
+    "reviewer": """\
+Findings here: a number of the feel written into a script instead of balance.json,
+code that only works in a browser (the owner exports for Android and iOS by hand),
+rules that can't be tested without drawing, an autoplay that no longer plays the
+whole loop.""",
+    "acceptance": """\
+Play it: tap the canvas (`page.touchscreen.tap`), take a screenshot every
+half-second or so and read them in order; in step 2 `?autoplay` shows a run without
+you. Check that it loads, answers every tap at once, a run can be lost and the next
+one starts with one tap, the score counts, nothing is cut off. Whether it is fun,
+too hard or too easy is the owner's to judge: say what you felt in the summary,
+don't send it back.""",
+    "scout": """\
+Play it by tapping the canvas (`page.touchscreen.tap`), a screenshot every
+half-second or so; `?autoplay` shows a run without you. In a prototype report only
+what keeps the owner from judging the idea: it doesn't load or play on a phone, the
+loop the idea describes is broken or incomplete, a tap isn't answered, the autoplay
+doesn't show the loop. No polish and no new mechanics.""",
+}
+
+
+def _game_notes(role: str, checkout: str | None) -> list[str]:
+    """The game rules for *role*, when the repository at *checkout* is a game (autodev/games.py)."""
+    if not (checkout and games.is_game(checkout)):
+        return []
+    return ["", "## This project is a game", GAME.rstrip(), GAME_ROLES[role]]
 
 
 def _main_task(main: Task) -> str:
@@ -408,6 +465,7 @@ def pm_brief(task: Task, project: Project, main: Task | None, history: list[str]
     if history:
         parts += ["", "## The owner's recent corrections and questions in this project (oldest first)"]
         parts += [f"- {line}" for line in history]
+    parts += _game_notes("pm", checkout)
     parts += _owner_notes(project, checkout)
     parts += ["", 'Return status "done" and the brief.']
     return "\n".join(parts)
@@ -484,6 +542,7 @@ def code_review(task: Task, project: Project, asked: str, done: str, earlier: st
         parts += ["", "## Product brief from the PM", brief.strip()[:6000]]
     if earlier:
         parts += ["", "## Your findings from the previous look (check they are fixed)", earlier]
+    parts += _game_notes("reviewer", checkout)
     parts += _owner_notes(project, checkout)
     return "\n".join(parts)
 
@@ -592,6 +651,7 @@ def newcomer_walk(main: Task, children: list[Task], project: Project, python: st
     for child in children:
         if child.created_by in pm.OWNER_FOLLOW_UPS:
             parts += ["", "## Then the owner asked", _asked(child)]
+    parts += _game_notes("acceptance", checkout)
     parts += _owner_notes(project, checkout)
     return "\n".join(parts)
 
@@ -730,6 +790,7 @@ def scouting(
     if history:
         parts += ["", "## What the owner corrected and asked about lately"]
         parts += [f"- {item}" for item in history]
+    parts += _game_notes("scout", checkout)
     parts += _owner_notes(project, checkout)
     return "\n".join(parts)
 

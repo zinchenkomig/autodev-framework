@@ -38,3 +38,18 @@ def test_long_scenarios_are_cut_with_a_pointer_to_the_file(tmp_path: Path) -> No
     text = scenarios.read(tmp_path)
     assert len(text) < scenarios.LIMIT + 100
     assert text.endswith("the whole file is USE_CASES.md in the repository)")
+
+
+def test_agents_get_the_game_rules_when_the_repository_is_a_game(tmp_path: Path) -> None:
+    project = Project(id="runner", name="Runner", repos=[{"name": "acme/runner"}], stage_url="https://runner.stage")
+    as_an_app = prompts.scouting(project, [], [], 3, "python", "/shots", str(tmp_path))
+    assert "This project is a game" not in as_an_app
+    (tmp_path / "project.godot").write_text("config_version=5\n")
+    as_a_game = prompts.scouting(project, [], [], 3, "python", "/shots", str(tmp_path))
+    assert prompts.GAME.rstrip() in as_a_game and prompts.GAME_ROLES["scout"] in as_a_game
+    # Each agent gets its own part: the PM writes a design note, the scout proposes no polish…
+    for role, rules in prompts.GAME_ROLES.items():
+        notes = prompts._game_notes(role, str(tmp_path))
+        assert rules in notes
+        assert not any(other in notes for other_role, other in prompts.GAME_ROLES.items() if other_role != role)
+    assert prompts._game_notes("pm", None) == []  # no checkout, no way to tell

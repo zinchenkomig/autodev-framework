@@ -309,6 +309,14 @@ form (`new_repo.game`) creates the repo as «Создать с нуля» does a
   worker needs nothing installed, and the agent, CI and the image build with one version;
 - `USE_CASES.md` as play scenarios, `CLAUDE.md` with the conventions.
 
+No setting says a project is a game: `games.is_game` looks for `project.godot` in the agent's checkout, so a
+Godot repository connected by hand counts too. For a game the PM, the developer, the reviewer, the PM on stage
+and the scout get the game rules next to the owner's notes (`prompts.GAME` and the agent's part of
+`prompts.GAME_ROLES`): the PM's brief is a short game design note (core loop, one-finger controls, win and lose,
+balance numbers); the developer plays the Web build before finishing; the PM on stage checks that it runs and
+plays and leaves fun to the owner; and while `USE_CASES.md` says the game is a prototype (the template's first
+line, changed by a task when the owner likes the game) nobody adds or asks for polish.
+
 The template lives only on stage until the first release, so prod appears then, as for any project. Stage gets the
 template's image right away (a jumping square) and shows it until the prototype lands. Nothing is automated
 towards the app stores: the owner exports for Android and iOS by hand, so the repository stays a plain Godot
