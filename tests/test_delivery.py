@@ -554,6 +554,34 @@ async def test_on_stage_runs_qa_saves_screenshot_and_notifies(
     assert no_notifications.on_stage.await_args.kwargs["screenshot"] == b"\x89PNGfake"
 
 
+async def test_a_game_on_stage_is_shown_by_the_frames_of_its_run(
+    session_factory, project, stub_qa, no_notifications
+) -> None:
+    from sqlalchemy import select
+
+    from autodev.core.models import TaskArtifact
+
+    stage = "https://stage.shop.test/"
+    stub_qa.return_value = qa.QAResult(
+        pages=[
+            qa.PageResult(url=stage, status=200, screenshot=b"start", game=True),
+            qa.PageResult(url=f"{stage}?autoplay", status=200, screenshot=b"end", frames=[b"f1", b"f2", b"f3"]),
+        ]
+    )
+    t = await make_task(session_factory, status=TaskStatus.DEPLOYING, merge_sha="m1")
+    await Delivery(ctx(session_factory)).on_stage(t, "test")
+    async with session_factory() as s:
+        shots = (await s.execute(select(TaskArtifact).where(TaskArtifact.task_id == t.id))).scalars().all()
+    assert {(a.name, a.content) for a in shots} == {
+        (stage, b"start"),
+        (f"{stage}?autoplay · 1/3", b"f1"),
+        (f"{stage}?autoplay · 2/3", b"f2"),
+        (f"{stage}?autoplay · 3/3", b"f3"),
+    }
+    # The owner's message carries the game mid-run.
+    assert no_notifications.on_stage.await_args.kwargs["screenshot"] == b"f2"
+
+
 async def test_failed_qa_queues_one_fix_task(session_factory, project, stub_qa) -> None:
     from sqlalchemy import select
 

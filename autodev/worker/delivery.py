@@ -494,7 +494,7 @@ class Delivery:
         screenshot = None
         if result is not None:
             await self.save_screenshots(task, result)
-            screenshot = next((p.screenshot for p in result.pages if p.screenshot), None)
+            screenshot = result.picture
             if result.skipped:
                 await self.store.log(task.id, f"🧪 QA skipped: {result.skipped}", level="warning", agent="qa")
             elif result.ok:
@@ -560,10 +560,12 @@ class Delivery:
     async def save_screenshots(self, task: Task, result: qa.QAResult) -> None:
         async with self.ctx.session_factory() as session:
             for page in result.pages:
-                if page.screenshot:
-                    session.add(
-                        TaskArtifact(task_id=task.id, kind="screenshot", name=page.url, content=page.screenshot)
-                    )
+                # A game playing itself is shown by its frames; any other page by how it looks once loaded.
+                shots = [(f"{page.url} · {i}/{len(page.frames)}", frame) for i, frame in enumerate(page.frames, 1)]
+                if not shots and page.screenshot:
+                    shots = [(page.url, page.screenshot)]
+                for name, content in shots:
+                    session.add(TaskArtifact(task_id=task.id, kind="screenshot", name=name, content=content))
             await session.commit()
 
     async def create_qa_fix(self, task: Task, result: qa.QAResult) -> None:
