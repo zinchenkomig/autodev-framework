@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import signal
 import uuid
 from datetime import UTC, datetime
@@ -11,6 +12,7 @@ from pathlib import Path
 
 from sqlalchemy import case, func, select
 
+from autodev.core import ownenv
 from autodev.core.models import (
     MERGED_STATUSES,
     Agent,
@@ -37,6 +39,8 @@ PRIORITY_RANK = case(
 )
 
 #: How often an idle chat slot looks for a new message: the owner is waiting.
+#: Exit status when the worker's own venv was replaced (see ``ownenv``); systemd restarts it.
+EXIT_OWN_ENV = 70
 CHAT_POLL_SECONDS = 2
 
 #: Agent row whose ``enabled`` flag pauses all developer slots.
@@ -66,6 +70,7 @@ class Worker:
         self._working: set[str] = set()
         self._chat_lock = asyncio.Lock()
         self._answering: set[uuid.UUID] = set()
+        self._own_env = ownenv.Guard()
 
     async def run(self) -> None:
         slots = [f"developer-{i + 1}" for i in range(max(1, self.ctx.settings.worker_slots))]
@@ -92,6 +97,21 @@ class Worker:
         if not self.stopping.is_set():
             logger.info("stop requested — finishing running tasks, taking no new ones")
             self.stopping.set()
+
+    def check_own_env(self) -> None:
+        """Exit when the worker's venv was replaced under it: nothing works until a restart on a repaired one.
+
+        Modules not imported yet and data files (CA certificates) are gone, so every tick and every
+        task would fail from here on. systemd restarts the worker; the unit syncs the venv first, and
+        the tasks that were running are requeued at start.
+        """
+        if self._own_env.replaced():
+            logger.critical(
+                "the worker's Python environment %s was replaced — exiting to restart on a repaired one",
+                self._own_env.marker.parent,
+            )
+            logging.shutdown()
+            os._exit(EXIT_OWN_ENV)
 
     def draining(self) -> bool:
         """An update is waiting: don't start new tasks (running ones continue)."""
@@ -293,6 +313,7 @@ class Worker:
     async def delivery_loop(self) -> None:
         delivery = Delivery(self.ctx)
         while not self.stopping.is_set():
+            self.check_own_env()
             try:
                 await delivery.tick()
             except Exception:

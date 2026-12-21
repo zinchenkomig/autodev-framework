@@ -60,9 +60,11 @@ async def serve_api(settings: Settings) -> None:
 
 
 async def run_worker(settings: Settings, session_factory: async_sessionmaker[AsyncSession]) -> None:
+    from autodev.core import ownenv
     from autodev.worker.context import WorkerContext
     from autodev.worker.loop import Worker
 
+    ownenv.detach()  # agents' tools must not find the worker's venv in their environment
     await Worker(WorkerContext(settings=settings, session_factory=session_factory)).run()
 
 
