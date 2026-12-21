@@ -37,17 +37,21 @@ LABELS: dict[str, str] = {"simple": "простая", "normal": "обычная"
 #: The ``settings`` row with the owner's picks (JSON: slot → {"model", "effort"}).
 SETTING = "claude_models"
 
+#: The exact version, not the ``opus`` alias: what the alias means depends on the CLI bundled with
+#: the SDK, which lags behind new models. Change it together with MODELS in dashboard/src/lib/format.ts.
+OPUS = "claude-opus-5-6"
+
 #: Slots of the settings: the developer's three tiers, then one per other role.
-#: The owner's choice: Opus at medium effort everywhere, the strongest model only where a hard
+#: The owner's choice: one model everywhere at medium effort, very high effort only where a hard
 #: task's mistake would cost a round.
 DEFAULTS: dict[str, dict[str, str]] = {
-    "developer:simple": {"model": "opus", "effort": "medium"},
-    "developer:normal": {"model": "opus", "effort": "medium"},
-    "developer:hard": {"model": "claude-fable-5-2", "effort": "xhigh"},
-    "reviewer": {"model": "opus", "effort": "medium"},
-    "pm": {"model": "opus", "effort": "medium"},
-    "scout": {"model": "opus", "effort": "medium"},
-    "chat": {"model": "opus", "effort": "medium"},
+    "developer:simple": {"model": OPUS, "effort": "medium"},
+    "developer:normal": {"model": OPUS, "effort": "medium"},
+    "developer:hard": {"model": OPUS, "effort": "xhigh"},
+    "reviewer": {"model": OPUS, "effort": "medium"},
+    "pm": {"model": OPUS, "effort": "medium"},
+    "scout": {"model": OPUS, "effort": "medium"},
+    "chat": {"model": OPUS, "effort": "medium"},
 }
 
 

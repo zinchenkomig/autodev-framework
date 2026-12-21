@@ -188,7 +188,7 @@ async def seed(session) -> int:
         name="Great Alerter",
         repos=[{"name": "zinchenkomig/great_alerter"}],
         stage_url="https://staging.alerter.example.com",
-        model="opus",
+        model="claude-opus-5-6",
     )
     notes = Project(id="notes", name="Заметки", repos=[{"name": "zm-projects/notes"}], enabled=False)
     session.add_all([words, alerter, notes])

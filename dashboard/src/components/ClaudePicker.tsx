@@ -13,7 +13,7 @@ export function ClaudePicker({
   model: string
   effort: string
   onChange: (pick: { model: string; effort: string }) => void
-  /** What '' means: "Как в проекте (Opus)", "По умолчанию" */
+  /** What '' means: "Как в проекте (Opus 5.6)", "По умолчанию" */
   inherit: { model: string; effort: string }
 }) {
   return (
@@ -53,7 +53,7 @@ export function Select({
   )
 }
 
-/** "Как в проекте (Opus)" — what an empty pick on a task falls back to. */
+/** "Как в проекте (Opus 5.6)" — what an empty pick on a task falls back to. */
 export function inheritLabel(base: string, value: string | null | undefined, names: Record<string, string>): string {
   return value ? `${base} (${names[value] ?? value})` : base
 }

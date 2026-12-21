@@ -71,8 +71,8 @@ export function plural(n: number, forms: [string, string, string]): string {
   return forms[2]
 }
 
-/** Claude models offered for a project or a task; the aliases follow the newest version. */
-export const MODELS: Record<string, string> = { 'claude-fable-5-2': 'Fable 5.2', opus: 'Opus', sonnet: 'Sonnet', haiku: 'Haiku' }
+/** Claude models offered for a project or a task. Opus is pinned (see OPUS in autodev/claude_models.py); an alias is whatever the worker's CLI makes of it. */
+export const MODELS: Record<string, string> = { 'claude-opus-5-6': 'Opus 5.6', sonnet: 'Sonnet', haiku: 'Haiku' }
 
 /** The PM's rating of a task: the developer's model follows it. */
 export const COMPLEXITY: Record<string, string> = { simple: 'простая', normal: 'обычная', hard: 'сложная' }
