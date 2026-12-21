@@ -34,8 +34,9 @@ LABEL = "autodev.session"
 _BIN = Path(__file__).parent / "bin"
 _DOCKER_SECONDS = 60
 _GRACE_SECONDS = 3
-#: Short: Unix sockets (Postgres, Chromium) live under it, and their paths are limited to ~100 chars.
-_TMP_PREFIX = "ad-"
+#: Unmistakable, since the start sweep deletes everything named so (agents call their own scratch
+#: directories `ad-…`), yet short: Unix sockets live under it, and their paths are limited to ~100 chars.
+_TMP_PREFIX = "autodev-tmp-"
 
 
 def marked(mark: str) -> list[int]:
