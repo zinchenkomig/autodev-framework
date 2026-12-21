@@ -193,6 +193,11 @@ WRAP_UP = (
 )
 #: How long that last turn may take.
 WRAP_UP_SECONDS = 10 * 60
+#: Every agent hears it: files written straight to /tmp are never deleted and fill the host's disk.
+TMP_RULE = (
+    'Temporary files (logs, screenshots, scratch scripts, builds, test databases) go under "$TMPDIR": it is '
+    "yours alone and is deleted when the session ends. Never write to /tmp directly."
+)
 
 
 class ClaudeRunner:
@@ -225,11 +230,11 @@ class ClaudeRunner:
         self.disallowed_tools = disallowed_tools or []
         self.wrap_up = wrap_up
         self._mark = ""  # this run's processes (leftovers.py)
+        self._tmp: str | None = None  # this session's temporary directory
 
     def options(self, resume: str | None = None) -> ClaudeAgentOptions:
-        system_prompt: Any = None
-        if self.system_prompt_append:
-            system_prompt = {"type": "preset", "preset": "claude_code", "append": self.system_prompt_append}
+        append = "\n\n".join(filter(None, [self.system_prompt_append, TMP_RULE if self._tmp else None]))
+        system_prompt: Any = {"type": "preset", "preset": "claude_code", "append": append} if append else None
         return ClaudeAgentOptions(
             cwd=self.cwd,
             model=self.model,
@@ -238,7 +243,7 @@ class ClaudeRunner:
             permission_mode="bypassPermissions",
             system_prompt=system_prompt,
             setting_sources=["project"],  # the repo's CLAUDE.md and .claude/settings.json
-            env={"IS_SANDBOX": "1", **self.env, **leftovers.env(self._mark)},
+            env={"IS_SANDBOX": "1", **self.env, **leftovers.env(self._mark, self._tmp)},
             output_format={"type": "json_schema", "schema": self.schema},
             hooks={"PreToolUse": [HookMatcher(matcher="Bash", hooks=[_guard_hook])]},
             disallowed_tools=self.disallowed_tools,
@@ -253,13 +258,19 @@ class ClaudeRunner:
         on_log: LogCallback | None = None,
         should_cancel: CancelCheck | None = None,
     ) -> ClaudeResult:
-        result = await self._run(prompt, self.timeout, resume, on_log, should_cancel)
-        if not (result.timed_out and result.session_id and self.wrap_up):
-            return result
-        if on_log:
-            await on_log("warning", "⏳ Время вышло — агент завершает начатое", None)
-        wrapped = await self._run(self.wrap_up, WRAP_UP_SECONDS, result.session_id, on_log, should_cancel)
-        return dataclasses.replace(wrapped, timed_out=True)
+        # One directory for the run and its wrap-up: what the agent saved there is still at hand.
+        self._tmp = await asyncio.to_thread(leftovers.make_tmp)
+        try:
+            result = await self._run(prompt, self.timeout, resume, on_log, should_cancel)
+            if not (result.timed_out and result.session_id and self.wrap_up):
+                return result
+            if on_log:
+                await on_log("warning", "⏳ Время вышло — агент завершает начатое", None)
+            wrapped = await self._run(self.wrap_up, WRAP_UP_SECONDS, result.session_id, on_log, should_cancel)
+            return dataclasses.replace(wrapped, timed_out=True)
+        finally:
+            tmp, self._tmp = self._tmp, None
+            await asyncio.to_thread(leftovers.remove_tmp, tmp)
 
     async def _run(
         self,

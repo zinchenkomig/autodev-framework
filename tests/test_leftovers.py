@@ -63,3 +63,52 @@ async def test_removes_the_session_containers_with_volumes(fake_docker: Path) ->
 async def test_no_docker_is_fine(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("PATH", str(tmp_path))
     await leftovers.kill("a1")
+
+
+def test_session_tmp_is_its_own_and_goes_with_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Whatever a session's tools put into the temporary directory is gone when it ends."""
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
+    tmp = leftovers.make_tmp()
+    env = {**os.environ, **leftovers.env("a1", tmp)}
+    assert Path(tmp).parent == tmp_path and Path(tmp).stat().st_mode & 0o1777 == 0o1777
+    subprocess.run(["sh", "-c", 'mktemp >/dev/null && mkdir -p "$NODE_COMPILE_CACHE" && echo x > "$TMP/log"'], env=env)
+    assert len(list(Path(tmp).iterdir())) == 3
+    (tmp_path / "other").mkdir()
+
+    leftovers.remove_tmp(tmp)
+    assert [p.name for p in tmp_path.iterdir()] == ["other"]
+    leftovers.remove_tmp(str(tmp_path / "other"))  # never anything but a session's directory
+    assert (tmp_path / "other").exists()
+
+
+def test_start_sweeps_what_a_killed_worker_left(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
+    left = Path(leftovers.make_tmp())
+    (left / "pgdata").mkdir()
+    (tmp_path / "someone-elses").mkdir()
+    assert leftovers.sweep_tmp() == 1
+    assert [p.name for p in tmp_path.iterdir()] == ["someone-elses"]
+
+
+async def test_runner_gives_each_run_a_tmp_and_removes_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The run and its wrap-up share one directory; it is gone afterwards, even when the run raises."""
+    from autodev.core import claude
+
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
+    runner = claude.ClaudeRunner(str(tmp_path))
+    seen: list[str] = []
+
+    async def fake_run(prompt, timeout, resume, on_log, should_cancel):
+        options = runner.options()
+        seen.append(options.env["TMPDIR"])
+        assert Path(options.env["TMPDIR"]).is_dir() and claude.TMP_RULE in options.system_prompt["append"]
+        if prompt == "boom":
+            raise RuntimeError(prompt)
+        return claude.ClaudeResult(ok=False, summary="", session_id="s", timed_out=prompt != runner.wrap_up)
+
+    monkeypatch.setattr(runner, "_run", fake_run)
+    assert (await runner.run("work")).timed_out
+    assert len(seen) == 2 and seen[0] == seen[1]
+    with pytest.raises(RuntimeError):
+        await runner.run("boom")
+    assert list(tmp_path.iterdir()) == []

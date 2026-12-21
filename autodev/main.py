@@ -60,11 +60,12 @@ async def serve_api(settings: Settings) -> None:
 
 
 async def run_worker(settings: Settings, session_factory: async_sessionmaker[AsyncSession]) -> None:
-    from autodev.core import ownenv
+    from autodev.core import leftovers, ownenv
     from autodev.worker.context import WorkerContext
     from autodev.worker.loop import Worker
 
     ownenv.detach()  # agents' tools must not find the worker's venv in their environment
+    leftovers.sweep_tmp()  # of sessions a killed worker never got to clean up after
     await Worker(WorkerContext(settings=settings, session_factory=session_factory)).run()
 
 
