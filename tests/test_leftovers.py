@@ -85,9 +85,10 @@ def test_start_sweeps_what_a_killed_worker_left(tmp_path: Path, monkeypatch: pyt
     monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
     left = Path(leftovers.make_tmp())
     (left / "pgdata").mkdir()
-    (tmp_path / "someone-elses").mkdir()
+    for name in ("someone-elses", "ad-518", "autodev512"):  # the names agents give their own directories
+        (tmp_path / name).mkdir()
     assert leftovers.sweep_tmp() == 1
-    assert [p.name for p in tmp_path.iterdir()] == ["someone-elses"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["ad-518", "autodev512", "someone-elses"]
 
 
 async def test_runner_gives_each_run_a_tmp_and_removes_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
