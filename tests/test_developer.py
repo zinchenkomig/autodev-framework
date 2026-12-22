@@ -120,7 +120,7 @@ def wired(monkeypatch, remote, tmp_path, session_factory, project):
     monkeypatch.setattr(dev_mod, "Workspace", LocalWorkspace)
     gh = FakeGitHub()
     ctx = WorkerContext(settings=Settings(AUTODEV_WORKDIR=str(tmp_path / "work")), session_factory=session_factory)
-    monkeypatch.setattr(ctx, "github", lambda: gh)
+    monkeypatch.setattr(ctx, "forge", lambda: gh)
     monkeypatch.setattr(dev_mod.notify, "failed", AsyncMock())
     monkeypatch.setattr(dev_mod.notify, "blocked", AsyncMock())
     return ctx, gh, remote

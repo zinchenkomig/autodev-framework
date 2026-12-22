@@ -35,13 +35,15 @@ async def test_project_crud(client) -> None:
     assert (await client.delete("/api/projects/shop")).status_code == 204
 
 
-class FakeRepoGitHub:
-    """GitHub that creates repos (default branch main) and records new branches."""
+class FakeRepoForge:
+    """A GitLab group where repos are created (first commit ``init1`` on main)."""
 
     def __init__(self, exists: bool = False) -> None:
         self.exists = exists
         self.created: list[tuple[str, bool]] = []
-        self.refs: list[tuple[str, str, str]] = []
+        self.branches: list[tuple[str, str, str]] = []
+        self.files: list[tuple[str, str, str]] = []
+        self.commits: list[tuple[str, str, dict]] = []
 
     async def __aenter__(self):
         return self
@@ -51,39 +53,38 @@ class FakeRepoGitHub:
 
     async def create_repo(self, full_name, *, private=True, description=""):
         if self.exists:
-            request = httpx.Request("POST", "https://api.github.com/user/repos")
-            response = httpx.Response(422, text='{"errors":[{"message":"name already exists"}]}', request=request)
-            raise httpx.HTTPStatusError("422", request=request, response=response)
+            request = httpx.Request("POST", "https://gitlab.com/api/v4/projects")
+            response = httpx.Response(400, text='{"message":{"path":["has already been taken"]}}', request=request)
+            raise httpx.HTTPStatusError("400", request=request, response=response)
         self.created.append((full_name, private))
-        return {"full_name": full_name, "default_branch": "main"}
-
-    async def get_branch_sha(self, branch, repo=None):
         return "init1"
 
-    async def create_ref(self, ref, sha, repo=None):
-        self.refs.append((repo, ref, sha))
-        return {}
+    async def create_branch(self, branch, sha, repo=None):
+        self.branches.append((repo, branch, sha))
 
     async def put_file(self, path, content, message, branch, repo=None):
-        self.files = [*getattr(self, "files", []), (repo, branch, path)]
-        return "wf1"
+        assert f"project: {repo.split('/')[0]}/ci" in content
+        self.files.append((repo, branch, path))
+        return "ci1"
 
     async def commit_files(self, files, message, branch, repo=None):
-        self.commits = [*getattr(self, "commits", []), (repo, branch, files)]
+        self.commits.append((repo, branch, files))
         return "tpl1"
 
-    async def dispatch_workflow(self, workflow, ref, repo=None):
-        self.dispatched = [*getattr(self, "dispatched", []), (repo, ref, workflow)]
 
-
-async def test_create_project_in_deployed_org(client, monkeypatch) -> None:
-    import autodev.api.routes.projects as projects_mod
+@pytest.fixture
+def group(monkeypatch):
     from autodev.core.config import get_settings
 
     monkeypatch.setattr(get_settings(), "projects_org", "Apps-Org")
     monkeypatch.setattr(get_settings(), "apps_domain", "example.com")
-    gh = FakeRepoGitHub()
-    monkeypatch.setattr(projects_mod, "GitHubClient", lambda token: gh)
+
+
+async def test_create_project_in_deployed_org(client, group, monkeypatch) -> None:
+    import autodev.api.routes.projects as projects_mod
+
+    gh = FakeRepoForge()
+    monkeypatch.setattr(projects_mod, "Forge", lambda settings: gh)
     body = {"id": "notes", "name": "Notes", "repos": [{"name": ""}], "new_repo": {"brief": "Заметки"}}
     r = await client.post("/api/projects/", json=body)
     assert r.status_code == 201, r.text
@@ -92,65 +93,60 @@ async def test_create_project_in_deployed_org(client, monkeypatch) -> None:
         {"name": "Apps-Org/notes", "version_url": "https://notes.stage.example.com/version", "setup": None}
     ]
     assert p["stage_url"] == "https://notes.stage.example.com"
-    # The image workflow is committed first, so both branches start with it.
-    assert gh.files == [("Apps-Org/notes", "main", ".github/workflows/image.yml")]
-    assert gh.refs == [("Apps-Org/notes", "refs/heads/stage", "wf1")]
+    # The CI file is committed first, so both branches start with it.
+    assert gh.files == [("Apps-Org/notes", "main", ".gitlab-ci.yml")]
+    assert gh.branches == [("Apps-Org/notes", "stage", "ci1")]
     (task,) = (await client.get("/api/tasks/", params={"project_id": "notes"})).json()
     assert "deploy/values.yaml" in task["description"] and "/version" in task["description"]
     assert "extraManifests" in task["description"] and "kubeseal" in task["description"]
 
-    # An explicit owner/repo outside the org is created as is, without deploy wiring.
+    # New repos are created in the group only; elsewhere an existing one can be connected.
     other = {**body, "id": "blog", "repos": [{"name": "someone/blog"}]}
-    p = (await client.post("/api/projects/", json=other)).json()
-    assert p["repos"][0]["name"] == "someone/blog" and p["stage_url"] is None
-    assert len(gh.files) == 1
+    assert (await client.post("/api/projects/", json=other)).status_code == 422
+    assert len(gh.created) == 1
 
 
-async def test_create_project_from_scratch(client, monkeypatch) -> None:
+async def test_create_project_from_scratch(client, group, monkeypatch) -> None:
     import autodev.api.routes.projects as projects_mod
 
-    gh = FakeRepoGitHub()
-    monkeypatch.setattr(projects_mod, "GitHubClient", lambda token: gh)
+    gh = FakeRepoForge()
+    monkeypatch.setattr(projects_mod, "Forge", lambda settings: gh)
     body = {
         "id": "notes",
         "name": "Notes",
-        "repos": [{"name": "acme/notes"}],
+        "repos": [{"name": "Apps-Org/notes"}],
         "new_repo": {"private": False, "brief": "Заметки с тегами и поиском"},
     }
     r = await client.post("/api/projects/", json=body)
     assert r.status_code == 201, r.text
     assert r.json()["task_counts"] == {"queued": 1}
-    assert gh.created == [("acme/notes", False)]
-    assert gh.refs == [("acme/notes", "refs/heads/stage", "init1")]  # main already exists
+    assert gh.created == [("Apps-Org/notes", False)]
+    assert gh.branches == [("Apps-Org/notes", "stage", "ci1")]  # main already exists
 
     (task,) = (await client.get("/api/tasks/", params={"project_id": "notes"})).json()
-    assert task["repo"] == "acme/notes" and task["status"] == "queued"
+    assert task["repo"] == "Apps-Org/notes" and task["status"] == "queued"
     assert task["description"].startswith("Заметки с тегами и поиском") and "CLAUDE.md" in task["description"]
     # What to build outlives the first task: it is the project's idea.
     assert r.json()["idea"] == "Заметки с тегами и поиском"
 
 
-async def test_create_game(client, monkeypatch) -> None:
+async def test_create_game(client, group, monkeypatch) -> None:
     import autodev.api.routes.projects as projects_mod
-    from autodev.core.config import get_settings
 
-    monkeypatch.setattr(get_settings(), "projects_org", "Apps-Org")
-    monkeypatch.setattr(get_settings(), "apps_domain", "example.com")
-    gh = FakeRepoGitHub()
-    monkeypatch.setattr(projects_mod, "GitHubClient", lambda token: gh)
+    gh = FakeRepoForge()
+    monkeypatch.setattr(projects_mod, "Forge", lambda settings: gh)
     idea = "Раннер: касание — прыжок"
     body = {"id": "runner", "name": "Runner", "repos": [{"name": ""}], "new_repo": {"brief": idea, "game": True}}
     r = await client.post("/api/projects/", json=body)
     assert r.status_code == 201, r.text
     assert r.json()["stage_url"] == "https://runner.stage.example.com" and r.json()["idea"] == idea
 
-    # The template goes to stage alone (prod appears with the first release), after the branches exist,
-    # and its image is built at once: stage shows the placeholder while the first task works.
+    # The template goes to stage alone (prod appears with the first release), after the branches exist;
+    # its pipeline builds the image: stage shows the placeholder while the first task works.
     ((repo, branch, files),) = gh.commits
     assert (repo, branch) == ("Apps-Org/runner", "stage")
     assert {"project.godot", "export_presets.cfg", "balance.json", "Dockerfile", "deploy/values.yaml"} <= set(files)
-    assert gh.refs == [("Apps-Org/runner", "refs/heads/stage", "wf1")]
-    assert gh.dispatched == [("Apps-Org/runner", "stage", "image.yml")]
+    assert gh.branches == [("Apps-Org/runner", "stage", "ci1")]
 
     (task,) = (await client.get("/api/tasks/", params={"project_id": "runner"})).json()
     assert task["title"] == "Прототип игры"
@@ -158,21 +154,21 @@ async def test_create_game(client, monkeypatch) -> None:
     assert "выбери стек" not in task["description"]
 
 
-async def test_create_project_from_scratch_without_brief(client, monkeypatch) -> None:
+async def test_create_project_from_scratch_without_brief(client, group, monkeypatch) -> None:
     import autodev.api.routes.projects as projects_mod
 
-    monkeypatch.setattr(projects_mod, "GitHubClient", lambda token: FakeRepoGitHub())
-    body = {"id": "notes", "name": "Notes", "repos": [{"name": "acme/notes"}], "new_repo": {}}
+    monkeypatch.setattr(projects_mod, "Forge", lambda settings: FakeRepoForge())
+    body = {"id": "notes", "name": "Notes", "repos": [{"name": "Apps-Org/notes"}], "new_repo": {}}
     r = await client.post("/api/projects/", json=body)
     assert r.status_code == 201, r.text
     assert r.json()["task_counts"] == {}
 
 
-async def test_create_project_from_scratch_repo_exists(client, monkeypatch) -> None:
+async def test_create_project_from_scratch_repo_exists(client, group, monkeypatch) -> None:
     import autodev.api.routes.projects as projects_mod
 
-    monkeypatch.setattr(projects_mod, "GitHubClient", lambda token: FakeRepoGitHub(exists=True))
-    body = {"id": "notes", "name": "Notes", "repos": [{"name": "acme/notes"}], "new_repo": {}}
+    monkeypatch.setattr(projects_mod, "Forge", lambda settings: FakeRepoForge(exists=True))
+    body = {"id": "notes", "name": "Notes", "repos": [{"name": "Apps-Org/notes"}], "new_repo": {}}
     r = await client.post("/api/projects/", json=body)
     assert r.status_code == 409 and "already exists" in r.json()["detail"]
     assert (await client.get("/api/projects/notes")).status_code == 404
@@ -338,7 +334,7 @@ async def test_release_endpoint(client, project, session_factory, monkeypatch) -
 
     gh = FakeGitHub()
     gh.ahead_by["acme/shop"] = 2
-    monkeypatch.setattr(projects_mod, "GitHubClient", lambda token: gh)
+    monkeypatch.setattr(projects_mod, "Forge", lambda settings: gh)
     t = (await client.post("/api/tasks/", json={"title": "Search"})).json()
     await set_status(session_factory, t["id"], TaskStatus.ON_STAGE)
 
@@ -354,7 +350,7 @@ async def test_release_endpoint(client, project, session_factory, monkeypatch) -
 async def test_release_nothing_to_ship(client, project, monkeypatch) -> None:
     import autodev.api.routes.projects as projects_mod
 
-    monkeypatch.setattr(projects_mod, "GitHubClient", lambda token: FakeGitHub())
+    monkeypatch.setattr(projects_mod, "Forge", lambda settings: FakeGitHub())
     assert (await client.post("/api/projects/shop/release")).status_code == 409
 
 

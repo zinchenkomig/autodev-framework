@@ -1,5 +1,5 @@
 # The image stage and prod run: the game exported for the Web, served by nginx.
-# The build runs the tests first, so a pull request with a red test or a broken export fails CI.
+# The build runs the tests first, so a merge request with a red test or a broken export fails CI.
 FROM debian:bookworm-slim AS build
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl unzip \

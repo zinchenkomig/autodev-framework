@@ -11,7 +11,7 @@ from autodev import claude_models
 from autodev.core.config import Settings
 from autodev.core.models import PAUSED_UNTIL_SETTING, Project, Setting, Task
 from autodev.core.shell import git_env
-from autodev.integrations.github import GitHubClient
+from autodev.integrations.forge import Forge
 from autodev.worker.actions_outage import ActionsOutage
 from autodev.worker.store import Store
 
@@ -28,11 +28,11 @@ class WorkerContext:
     def __post_init__(self) -> None:
         self.store = Store(self.session_factory)
 
-    def github(self) -> GitHubClient:
-        return GitHubClient(token=self.settings.github_token)
+    def forge(self) -> Forge:
+        return Forge(self.settings)
 
     def env(self) -> dict[str, str]:
-        return git_env(self.settings.github_token)
+        return git_env(self.settings.github_token, self.settings.gitlab_token)
 
     async def claude(
         self, role: claude_models.Role, task: Task | None = None, project: Project | None = None

@@ -15,17 +15,20 @@ hurt the node or other workloads.
   ```
   AUTODEV_ROLE=worker
   DATABASE_URL=postgresql+asyncpg://autodev:<db password>@10.43.200.10:5432/autodev
-  GITHUB_TOKEN=<token with repo + workflow>
+  GITHUB_TOKEN=<token with repo + workflow: repos outside the GitLab group>
+  GITLAB_TOKEN=<token with api + write_repository of an owner of the group>
   AUTODEV_WORKDIR=/var/lib/autodev/work
   AUTODEV_PUBLIC_URL=https://autodev.zinchenkomig.com
   AUTODEV_WORKER_SLOTS=2
-  # Projects started from scratch: repo in this org, deployed by hetzner-gitops
+  # Projects started from scratch: repo in this GitLab group, deployed by hetzner-gitops
   # argocd/appset-projects.yaml (the API deployment sets the same two).
-  AUTODEV_PROJECTS_ORG=Autodev-Zinchenkomig
+  AUTODEV_PROJECTS_ORG=zinchenkomig-group
   AUTODEV_APPS_DOMAIN=zinchenkomig.com
   ```
 - `/etc/autodev/secrets.env` (0600) — the generated DB password and the dashboard login.
 - Claude Code auth: root's `~/.claude` login, or `CLAUDE_CODE_OAUTH_TOKEN` in `worker.env`.
+
+Agents read merge requests and job logs with `glab`: its binary is in `/usr/local/bin`.
 
 ## First install
 

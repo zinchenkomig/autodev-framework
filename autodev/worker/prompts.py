@@ -7,6 +7,7 @@ import sys
 from autodev import games, pm, scaffold, scenarios, scout
 from autodev.core.config import get_settings
 from autodev.core.models import Project, Task
+from autodev.integrations.forge import diff_command
 
 TEST_PLAN_RULES = """\
 - Also return test_plan: 3-10 concrete steps in Russian the product owner follows
@@ -133,14 +134,14 @@ def initial(
     if project.stage_url:
         parts.append(f"- After merge the change is deployed to {project.stage_url}.")
     parts.append(f"- Python with Playwright and Chromium, to look at the UI: `{sys.executable}`")
-    if scaffold.deployed(repo["name"], get_settings()):
+    if scaffold.deployed(project, get_settings()):
         parts += ["", scaffold.PLATFORM_NOTES.rstrip()]
     if deps:
         parts += ["", "## Related tasks (already merged into the base branch)"]
         for dep in deps:
             line = f"- #{dep.ticket_number} {dep.title}"
             if dep.pr_url:
-                line += f" — {dep.pr_url} (see it with `gh pr diff {dep.pr_url}`)"
+                line += f" — {dep.pr_url} (see it with `{diff_command(dep.pr_url)}`)"
             parts.append(line)
     if main is not None:
         parts += ["", _main_task(main)]
@@ -262,8 +263,8 @@ def fix(kind: str, details: str, task: Task, project: Project, main: Task | None
     """Prompt for a follow-up round in the same session (or a fresh one, see ``fix_fresh``)."""
     if kind == "ci":
         head = (
-            f"CI failed on your PR {task.pr_url}. Find out why (`gh pr checks {task.pr_number}`, "
-            "`gh run view <run-id> --log-failed`), fix it, run the checks locally, and commit."
+            f"CI failed on your PR {task.pr_url}. Find out why (the failed checks "
+            "and the commands that show their logs are below), fix it, run the checks locally, and commit."
         )
     elif kind == "conflict":
         head = (
@@ -329,7 +330,7 @@ questions while you work.
 Rules:
 - The current directory holds a read-only checkout of the stage branch of every
   repository involved, one subdirectory per repo. Read code, `git log` and
-  `gh pr diff <url>`; don't change files, commit, push or touch anything outside.
+  `gh pr diff <url>` (on GitLab `glab mr diff <number> -R <repo>`); don't change files, commit, push or touch anything outside.
 - Describe what is on stage now: a later follow-up may have changed or replaced
   what an earlier one did; the plan follows the latest behaviour.
 - Plans written earlier for the task or its follow-ups are hints, not truth: check
@@ -820,10 +821,11 @@ How to answer:
 - Explain in the owner's words; when it is about the app, say where it is on screen.
 - Base answers on facts: the context you are given, the code in the current
   directory (a checkout of the project's stage branch: what is on stage now, or
-  will be once open PRs merge), `git log`, `gh pr view/diff <url>`, and the stage
+  will be once open PRs merge), `git log`, `gh pr view/diff <url>` (on GitLab
+  `glab mr view/diff <number> -R <repo>`), and the stage
   site itself (curl). Look things up rather than guess; say so when you aren't sure.
 - You are read-only. Never edit files, commit, push, open or merge PRs, or change
-  anything on stage, in GitHub or in the cluster.
+  anything on stage, in the repository or in the cluster.
 
 You can't change anything yourself. When the conversation shows something should
 change (a bug, a missing case, the owner wants it different), propose an action:

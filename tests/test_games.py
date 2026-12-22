@@ -25,7 +25,6 @@ def test_template_is_a_godot_project_that_fits_the_deploy_contract() -> None:
         "Dockerfile",
         "deploy/values.yaml",
         "deploy/nginx.conf.template",
-        ".github/workflows/ci.yml",
         "CLAUDE.md",
         "README.md",
         "USE_CASES.md",
@@ -37,7 +36,7 @@ def test_template_is_a_godot_project_that_fits_the_deploy_contract() -> None:
     nginx = files["deploy/nginx.conf.template"][0]
     assert "listen ${PORT};" in nginx and "/healthz" in nginx and '{"sha": "${GIT_SHA}"}' in nginx
     # AutoDev manages the image workflow itself.
-    assert ".github/workflows/image.yml" not in files
+    assert ".gitlab-ci.yml" not in files
 
 
 def test_template_runs_in_a_phone_browser() -> None:

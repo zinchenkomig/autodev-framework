@@ -19,7 +19,7 @@ from sqlalchemy import select
 
 from autodev.core.claude import ClaudeRunner
 from autodev.core.models import Project, Release, ReleaseStatus, Task
-from autodev.integrations.github import GitHubClient
+from autodev.integrations.forge import Forge
 from autodev.worker import prompts
 from autodev.worker.context import WorkerContext
 
@@ -86,16 +86,16 @@ async def write(ctx: WorkerContext, release_id: uuid.UUID) -> None:
         await session.commit()
     logger.info("changelog of %s written, $%.2f", release.version, result.cost_usd)
     if text and release.tag:
-        async with ctx.github() as gh:
-            await publish(gh, release)
+        async with ctx.forge() as forge:
+            await publish(forge, release)
 
 
-async def publish(gh: GitHubClient, release: Release) -> None:
+async def publish(forge: Forge, release: Release) -> None:
     """The GitHub release of the version's tag, with the changelog. Never raises: it's a convenience."""
     if not (release.tag and release.changelog and release.release_prs):
         return
     try:
-        await gh.create_release(
+        await forge.create_release(
             release.tag, f"Версия {release.version}", release.changelog, release.release_prs[0]["repo"]
         )
     except httpx.HTTPError as exc:

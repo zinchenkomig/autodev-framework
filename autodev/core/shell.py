@@ -58,8 +58,8 @@ async def _exec(
     return output
 
 
-def git_env(token: str, base: dict[str, str] | None = None) -> dict[str, str]:
-    """Environment for git/gh/claude: GitHub auth without putting the token in URLs."""
+def git_env(github_token: str, gitlab_token: str = "", base: dict[str, str] | None = None) -> dict[str, str]:
+    """Environment for git/gh/glab/claude: auth for GitHub and GitLab without putting tokens in URLs."""
     env = dict(base if base is not None else os.environ)
     env.update(
         {
@@ -70,11 +70,16 @@ def git_env(token: str, base: dict[str, str] | None = None) -> dict[str, str]:
             "GIT_COMMITTER_EMAIL": env.get("GIT_COMMITTER_EMAIL", "autodev@users.noreply.github.com"),
         }
     )
-    if token:
-        env["GITHUB_TOKEN"] = token
-        env["GH_TOKEN"] = token
-        # Credential helper via env-injected config (git >= 2.31).
-        env["GIT_CONFIG_COUNT"] = "1"
-        env["GIT_CONFIG_KEY_0"] = "credential.https://github.com.helper"
-        env["GIT_CONFIG_VALUE_0"] = '!f() { echo username=x-access-token; echo "password=$GITHUB_TOKEN"; }; f'
+    helpers = []
+    if github_token:
+        env["GITHUB_TOKEN"] = env["GH_TOKEN"] = github_token
+        helpers.append(("https://github.com", "x-access-token", "GITHUB_TOKEN"))
+    if gitlab_token:
+        env["GITLAB_TOKEN"] = gitlab_token
+        helpers.append(("https://gitlab.com", "oauth2", "GITLAB_TOKEN"))
+    # Credential helpers via env-injected config (git >= 2.31).
+    env["GIT_CONFIG_COUNT"] = str(len(helpers))
+    for i, (url, user, variable) in enumerate(helpers):
+        env[f"GIT_CONFIG_KEY_{i}"] = f"credential.{url}.helper"
+        env[f"GIT_CONFIG_VALUE_{i}"] = f'!f() {{ echo username={user}; echo "password=${variable}"; }}; f'
     return env

@@ -19,7 +19,7 @@ from autodev.worker.workspace import Workspace, branch_name
 logger = logging.getLogger(__name__)
 
 
-#: Waits between tries to open the PR while GitHub is down: the work is done and pushed, don't lose it.
+#: Waits between tries to open the PR while its host is down: the work is done and pushed, don't lose it.
 PR_RETRY_SECONDS = (5, 30, 60, 120, 300)
 #: Out of time with work committed, a task gets this many more rounds on its pushed branch.
 MAX_CONTINUATIONS = 2
@@ -380,33 +380,33 @@ async def _ensure_pr(ctx: WorkerContext, task: Task, repo: str, base: str, branc
     body += f"\n\n---\nAutoDev task #{task.ticket_number}"
     if ctx.settings.public_url:
         body += f" · {ctx.settings.public_url.rstrip('/')}/tasks/{task.id}"
-    async with ctx.github() as gh:
+    async with ctx.forge() as forge:
         for wait in (*PR_RETRY_SECONDS, None):
             try:
-                pr = await _open_pr(gh, title=task.title, head=branch, base=base, body=body, repo=repo)
+                pr = await _open_pr(forge, title=task.title, head=branch, base=base, body=body, repo=repo)
                 break
             except httpx.HTTPError as exc:
-                if wait is None or not _github_down(exc):
+                if wait is None or not _forge_down(exc):
                     raise
                 await ctx.store.log(
-                    task.id, f"🔗 GitHub не открыл PR, повторю через {wait} с", level="warning", details=str(exc)
+                    task.id, f"🔗 PR не открылся, повторю через {wait} с", level="warning", details=str(exc)
                 )
                 await asyncio.sleep(wait)
     await ctx.store.log(task.id, f"🔗 PR #{pr['number']}: {pr['html_url']}")
     return pr["number"], pr["html_url"]
 
 
-async def _open_pr(gh, *, title: str, head: str, base: str, body: str, repo: str) -> dict:
+async def _open_pr(forge, *, title: str, head: str, base: str, body: str, repo: str) -> dict:
     try:
-        return await gh.create_pr(title=title, head=head, base=base, body=body, repo=repo)
+        return await forge.create_pr(title=title, head=head, base=base, body=body, repo=repo)
     except httpx.HTTPStatusError as exc:
-        if exc.response.status_code != 422:
+        if exc.response.status_code not in (409, 422):
             raise
-        pr = await gh.find_open_pr(head, base, repo)  # opened before, or by a try GitHub answered with an error
+        pr = await forge.find_open_pr(head, base, repo)  # opened before, or by a try that was answered with an error
         if pr is None:
             raise TaskFailed(f"Could not open a PR: {exc.response.text[:500]}") from exc
         return pr
 
 
-def _github_down(exc: httpx.HTTPError) -> bool:
+def _forge_down(exc: httpx.HTTPError) -> bool:
     return not isinstance(exc, httpx.HTTPStatusError) or exc.response.status_code >= 500

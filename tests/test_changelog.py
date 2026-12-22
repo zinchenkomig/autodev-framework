@@ -32,7 +32,7 @@ def ctx(monkeypatch, session_factory):
     monkeypatch.setattr(changelog, "ClaudeRunner", FakeRunner)
     gh = FakeGitHub()
     c = WorkerContext(settings=Settings(), session_factory=session_factory)
-    monkeypatch.setattr(c, "github", lambda: gh)
+    monkeypatch.setattr(c, "forge", lambda: gh)
     return c, gh
 
 

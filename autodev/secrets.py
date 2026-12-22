@@ -25,10 +25,9 @@ from cryptography.hazmat.primitives.asymmetric import padding
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from autodev import scaffold
 from autodev.core.config import Settings
 from autodev.core.models import Project
-from autodev.integrations.github import GitHubClient
+from autodev.integrations.forge import Forge
 
 PATH = "deploy/secrets.yaml"
 SECRET_NAME = "app-secrets"
@@ -83,14 +82,14 @@ def render(secrets: dict[str, dict[str, str]]) -> str:
     return HEADER + yaml.safe_dump(data, sort_keys=False, width=1_000_000)
 
 
-async def names(gh: GitHubClient, project: Project) -> dict[str, list[str]]:
-    current = await gh.get_file(PATH, project.base_branch, project.repo()["name"])
+async def names(forge: Forge, project: Project) -> dict[str, list[str]]:
+    current = await forge.get_file(PATH, project.base_branch, project.repo()["name"])
     secrets = parse(current[0] if current else "")
     return {env: sorted(secrets[env]) for env in ENVS}
 
 
 async def update(
-    gh: GitHubClient, project: Project, env: str, name: str, value: str | None, settings: Settings
+    forge: Forge, project: Project, env: str, name: str, value: str | None, settings: Settings
 ) -> dict[str, list[str]]:
     """Set (or, with *value* None, remove) *name* in *env*; commit to the stage and prod branches.
 
@@ -102,7 +101,7 @@ async def update(
     if not NAME.match(name) or name in RESERVED:
         raise SecretError(f"{name}: a name like STRIPE_KEY (A-Z, 0-9, _), not {', '.join(sorted(RESERVED))}")
     repo = project.repo()["name"]
-    current = await gh.get_file(PATH, project.base_branch, repo)
+    current = await forge.get_file(PATH, project.base_branch, repo)
     secrets = parse(current[0] if current else "")
     if value is None:
         if secrets[env].pop(name, None) is None:
@@ -121,9 +120,8 @@ async def update(
 
     content = render(secrets)
     for branch in dict.fromkeys((project.base_branch, project.prod_branch)):
-        existing = current if branch == project.base_branch else await gh.get_file(PATH, branch, repo)
+        existing = current if branch == project.base_branch else await forge.get_file(PATH, branch, repo)
         if existing and existing[0] == content:
             continue
-        await gh.put_file(PATH, content, message, branch, repo, sha=existing[1] if existing else None)
-        await scaffold.build_image(gh, repo, branch, settings)
+        await forge.put_file(PATH, content, message, branch, repo, sha=existing[1] if existing else None)
     return {env: sorted(secrets[env]) for env in ENVS}

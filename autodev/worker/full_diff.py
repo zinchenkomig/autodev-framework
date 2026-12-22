@@ -1,10 +1,10 @@
 """One diff for a task with its follow-ups.
 
 Each follow-up is its own PR, squash-merged into the base branch between other
-tasks' merges, so no GitHub page shows the task's code as a whole. Here the
+tasks' merges, so no page there shows the task's code as a whole. Here the
 family's merge commits are replayed, in merge order, on the commit the first one
 started from, and the result is pushed to ``refs/autodev/task-<N>`` — a ref
-outside branches and tags, so it starts no workflows — for a GitHub compare link.
+outside branches and tags, so it starts no workflows — for a compare link.
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ from sqlalchemy import select
 
 from autodev.core import shell
 from autodev.core.models import Task
+from autodev.integrations.forge import clone_url, compare_url
 from autodev.worker.context import WorkerContext
 
 logger = logging.getLogger(__name__)
@@ -82,7 +83,7 @@ async def rebuild(ctx: WorkerContext, root_id: uuid.UUID) -> None:
         base_branch = root.project.base_branch
         await shell.run(
             "git", "clone", "--filter=blob:none", "-b", base_branch,
-            f"https://github.com/{root.repo}.git", str(path), env=env, timeout=600,
+            clone_url(root.repo), str(path), env=env, timeout=600,
         )  # fmt: skip
         history = (await git("rev-list", "--reverse", "--first-parent", f"origin/{base_branch}")).split()
         wanted = set(shas)
@@ -103,7 +104,7 @@ async def rebuild(ctx: WorkerContext, root_id: uuid.UUID) -> None:
                 return
         head = (await git("rev-parse", "HEAD")).strip()
         await git("push", "--force", "origin", f"HEAD:{ref(root.ticket_number)}", timeout=300)
-        url = f"https://github.com/{root.repo}/compare/{base}...{head}"
+        url = compare_url(root.repo, base, head)
         await _save(ctx, root_id, shas, {"url": url, "tasks": len(order)})
         logger.info("full diff for #%s: %d merges → %s", root.ticket_number, len(order), url)
     finally:

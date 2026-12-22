@@ -1,99 +1,48 @@
 """Projects started from scratch: the deploy contract and the first task.
 
-Repos in the projects organization (``AUTODEV_PROJECTS_ORG``) are deployed by the
+Repos started from scratch live in the projects group on GitLab (``AUTODEV_PROJECTS_ORG``) and are deployed by the
 cluster with one shared chart (hetzner-gitops: ``charts/project``): a repo with
 ``deploy/values.yaml`` gets a stage (branch stage) and a prod (branch main), each
-running ``ghcr.io/<org>/<repo>:<sha of the branch head>``. This module holds what
-a new repo needs to fit that: the image workflow committed at creation and the
+running ``registry.gitlab.com/<group>/<repo>:<sha of the branch head>``. This module holds what
+a new repo needs to fit that: the CI file committed at creation and the
 scaffold task that tells the agent the rest of the contract. A game starts from a
 template that fits it already (``autodev/games.py``), so its first task is the game.
 """
 
 from __future__ import annotations
 
-import logging
-
-import httpx
-
 from autodev.core.config import Settings
-from autodev.integrations.github import GitHubClient
+from autodev.core.models import Project
+from autodev.integrations.forge import on_gitlab
 
-logger = logging.getLogger(__name__)
+CI_PATH = ".gitlab-ci.yml"
 
-IMAGE_WORKFLOW_PATH = ".github/workflows/image.yml"
 
-# Committed with the repo: builds the image the cluster deploys. Skips until the
-# scaffold task adds a Dockerfile.
-IMAGE_WORKFLOW = """\
-# Managed by AutoDev: the cluster deploys ghcr.io/<org>/<repo>:<sha> of the stage and
-# main heads (stage -> https://<repo>.stage..., main -> https://<repo>.prod...).
-name: Image
-
-# AutoDev also starts it by hand (workflow_dispatch) after merging into stage or main:
-# push events don't reliably start workflows in the projects organization.
-on:
-  push:
-    branches: [stage, main]
-  workflow_dispatch:
-
-# A push run and AutoDev's dispatch for the same commit don't race; the second is a cached rebuild.
-concurrency:
-  group: image-${{ github.sha }}
-
-permissions:
-  contents: read
-  packages: write
-
-jobs:
-  image:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - id: image
-        run: |
-          if [ -f Dockerfile ]; then
-            echo "tag=ghcr.io/${GITHUB_REPOSITORY,,}:${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
-          else
-            echo "No Dockerfile yet — nothing to build"
-          fi
-      - if: steps.image.outputs.tag
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - if: steps.image.outputs.tag
-        uses: docker/setup-buildx-action@v3
-      - if: steps.image.outputs.tag
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          push: true
-          tags: ${{ steps.image.outputs.tag }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+def ci_file(repo: str) -> str:
+    """Committed with the repo: everything the project's CI does until it adds jobs of its own."""
+    return f"""\
+# Managed by AutoDev: the group's shared template lints and tests the project and builds the image the
+# cluster deploys (stage -> https://<repo>.stage..., main -> https://<repo>.prod...). Add jobs below.
+include:
+  - project: {repo.split("/", 1)[0]}/ci
+    file: templates/project.yml
 """
 
 
-IMAGE_WORKFLOW_FILE = IMAGE_WORKFLOW_PATH.rsplit("/", 1)[1]
+def new_repo_deployed(settings: Settings) -> bool:
+    """True if the cluster deploys the repos created in the projects group."""
+    return bool(settings.projects_org and settings.apps_domain)
 
 
-async def build_image(gh: GitHubClient, repo: str, branch: str, settings: Settings) -> bool:
-    """Start the image build for *branch* of a deployed repo. False if not applicable or refused."""
-    if not deployed(repo, settings):
+def deployed(project: Project, settings: Settings) -> bool:
+    """True if the cluster deploys *project* with the shared chart.
+
+    The group also holds repos with a deploy of their own, so the address of stage tells them apart.
+    """
+    repo = project.repo()
+    if repo is None or not new_repo_deployed(settings) or not on_gitlab(repo["name"], settings):
         return False
-    try:
-        await gh.dispatch_workflow(IMAGE_WORKFLOW_FILE, branch, repo)
-    except httpx.HTTPStatusError as exc:  # no workflow (yet) or no dispatch trigger in it
-        logger.warning("image build for %s@%s refused: %s", repo, branch, exc.response.text[:200])
-        return False
-    return True
-
-
-def deployed(repo: str, settings: Settings) -> bool:
-    """True if the cluster deploys *repo* (it is in the projects organization)."""
-    owner = repo.split("/", 1)[0]
-    return bool(settings.projects_org and settings.apps_domain) and owner.lower() == settings.projects_org.lower()
+    return (project.stage_url or "").rstrip("/") == stage_url(repo["name"], settings)
 
 
 def stage_url(repo: str, settings: Settings) -> str:
@@ -138,7 +87,9 @@ def task_description(brief: str, with_deploy: bool) -> str:
         "- CLAUDE.md: стек, структура, команды запуска, тестов и линтеров, соглашения — по нему будут работать "
         "следующие задачи;",
         "- тесты и линтер, и чтобы они проходили;",
-        "- GitHub Actions workflow, который запускает их на pull_request: CI проверяет каждый PR перед авто-merge;",
+        "- CI: `.gitlab-ci.yml` уже подключает общий шаблон группы. Для Python с uv (`pyproject.toml`) он сам запускает "
+        "ruff и pytest на каждый merge request. Другой стек или нужна база — добавь или дополни задания в этом файле; "
+        "без зелёного пайплайна merge request не вольётся;",
         "- .gitignore.",
         "Cookie — только host-only, без атрибута Domain, а сессионные — с префиксом __Host- (Secure, Path=/): "
         "stage и прод живут на соседних поддоменах одного домена. Запиши это правило в CLAUDE.md.",
@@ -148,7 +99,7 @@ def task_description(brief: str, with_deploy: bool) -> str:
             "",
             "Деплой уже настроен платформой — подстройся под её контракт и опиши его в CLAUDE.md:",
             "- один `Dockerfile` в корне собирает всё приложение в один образ (если есть фронт и бэк — бэк "
-            "отдаёт собранный фронт); образ собирает уже лежащий в репо `.github/workflows/image.yml`, не меняй его;",
+            "отдаёт собранный фронт); образ собирает задание `build-image` того же шаблона, не переопределяй его;",
             "- контейнер слушает порт из env `PORT` (8000), `GET /healthz` отвечает 200, `GET /version` отдаёт "
             '`{"sha": "<env GIT_SHA>"}` — по нему проверяется, что коммит доехал до stage;',
             "- в env также приходят `APP_ENV` (stage / prod) и `PUBLIC_URL`; нужна БД — Postgres, адрес в env "

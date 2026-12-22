@@ -11,7 +11,7 @@ plain Godot project that exports anywhere: no Web-only code outside `scripts/aut
 ./godot.sh --headless --quit-after 600 -- --autoplay             # 600 frames of the game playing itself: script errors show here
 ./godot.sh --headless --export-release Web build/web/index.html  # the Web build
 python3 -m http.server -d build/web 8060                         # then http://localhost:8060/?autoplay in a phone-sized browser
-docker build .                                                   # what CI runs on a pull request: tests, then the export
+docker build .                                                   # what CI runs on a merge request: tests, then the export
 ```
 
 `./godot.sh` is the Godot pinned in `.godot-version` (the first call downloads it); never call another one.
@@ -28,7 +28,8 @@ docker build .                                                   # what CI runs 
 - `scripts/autoplay.gd` — the `?autoplay` switch (below).
 - `tests/` — GUT tests (`extends GutTest`); Godot itself ignores the folder (`.gdignore`), so it never
   gets into an export. GUT is fetched by `run_tests.sh` into `addons/gut`, not committed.
-- `Dockerfile`, `deploy/` — the image the platform runs. `.github/workflows/image.yml` belongs to AutoDev.
+- `Dockerfile`, `deploy/` — the image the platform runs. `.gitlab-ci.yml` takes the shared CI
+  template, whose `build-image` job builds the image; don't override it.
 - `USE_CASES.md` — the play scenarios and the stage the game is at (prototype or beyond).
 
 ## Conventions

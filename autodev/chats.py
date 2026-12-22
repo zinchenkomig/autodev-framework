@@ -29,6 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from autodev import pm, review
 from autodev.core.models import Chat, ChatMessage, Project, Task, TaskStatus
+from autodev.integrations.forge import diff_command, view_command
 
 #: Proposal states. Only "pending" ones can be approved or rejected.
 PENDING, APPLIED, REJECTED = "pending", "applied", "rejected"
@@ -288,7 +289,7 @@ def task_context(task: Task, main: Task | None, children: list[Task], project: P
         f"Status: {task.status} ({STATUS_TEXT.get(task.status, '')})",
     ]
     if task.pr_url:
-        parts.append(f"PR: {task.pr_url} (see it with `gh pr view {task.pr_url}` / `gh pr diff {task.pr_url}`)")
+        parts.append(f"PR: {task.pr_url} (see it with `{view_command(task.pr_url)}` / `{diff_command(task.pr_url)}`)")
     if main is not None:
         parts.append(
             f"This is a follow-up to main task #{main.ticket_number} «{main.title}»; "

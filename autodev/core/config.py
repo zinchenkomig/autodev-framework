@@ -40,6 +40,8 @@ class Settings(BaseSettings):
         validation_alias="DATABASE_URL",
     )
     github_token: str = Field(default="", validation_alias=AliasChoices("GITHUB_TOKEN", "GH_TOKEN"))
+    # For the repos of the projects group (projects_org), which live on GitLab.
+    gitlab_token: str = Field(default="", validation_alias="GITLAB_TOKEN")
     config_path: str = Field(default="autodev.yaml", validation_alias="AUTODEV_CONFIG")
 
     # Which loops this process runs: "api", "worker" or "all".
@@ -72,8 +74,8 @@ class Settings(BaseSettings):
     ci_timeout: int = Field(default=60 * 60, validation_alias="AUTODEV_CI_TIMEOUT")
     deploy_timeout: int = Field(default=20 * 60, validation_alias="AUTODEV_DEPLOY_TIMEOUT")
 
-    # Projects started from scratch get their repo in this GitHub organization, whose
-    # repos the cluster deploys with one chart (hetzner-gitops: argocd/appset-projects.yaml):
+    # The GitLab group whose repos live on GitLab (all others: GitHub). Projects started from scratch
+    # get their repo there, and the cluster deploys them with one chart (hetzner-gitops: argocd/appset-projects.yaml):
     # branch stage -> https://<repo>.stage.<apps_domain>, main -> https://<repo>.prod.<apps_domain>.
     projects_org: str = Field(default="", validation_alias="AUTODEV_PROJECTS_ORG")
     apps_domain: str = Field(default="", validation_alias="AUTODEV_APPS_DOMAIN")

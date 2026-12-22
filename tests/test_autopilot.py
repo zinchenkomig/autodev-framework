@@ -26,7 +26,7 @@ def ctx(session_factory, monkeypatch):
     gh = FakeGitHub()
     gh.ahead_by["acme/shop"] = 3
     context = WorkerContext(settings=Settings(), session_factory=session_factory)
-    monkeypatch.setattr(context, "github", lambda: gh)
+    monkeypatch.setattr(context, "forge", lambda: gh)
     context.gh = gh  # type: ignore[attr-defined]
     return context
 
@@ -244,10 +244,13 @@ def test_tag_name():
 
 
 @pytest.fixture
-def cluster(monkeypatch):
+async def cluster(monkeypatch, project, session_factory):
     settings = get_settings()
     monkeypatch.setattr(settings, "projects_org", "acme")
     monkeypatch.setattr(settings, "apps_domain", "apps.test")
+    async with session_factory() as s:
+        (await s.get(type(project), "shop")).stage_url = "https://shop.stage.apps.test"
+        await s.commit()
     return settings
 
 
@@ -270,7 +273,7 @@ async def test_open_version_moves_preview_branch(client, project, session_factor
     import autodev.api.routes.projects as projects_mod
 
     gh = FakeGitHub()
-    monkeypatch.setattr(projects_mod, "GitHubClient", lambda token: gh)
+    monkeypatch.setattr(projects_mod, "Forge", lambda settings: gh)
     rel = await deployed_release(session_factory, sha="abc123", tag="v2026-12-01-1")
     r = await client.post("/api/projects/shop/preview", json={"release_id": str(rel.id)})
     assert r.status_code == 200, r.text
@@ -278,7 +281,6 @@ async def test_open_version_moves_preview_branch(client, project, session_factor
     assert body["preview"]["version"] == "2026.12.01-1" and body["preview"]["sha"] == "abc123"
     assert body["preview_url"] == "https://shop-preview.stage.apps.test"
     assert gh.branches == {"preview": ("acme/shop", "abc123")}
-    assert ("acme/shop", "image.yml", "preview") in gh.dispatched
 
 
 async def test_an_old_release_is_tagged_when_opened(client, project, session_factory, monkeypatch, cluster):
@@ -286,7 +288,7 @@ async def test_an_old_release_is_tagged_when_opened(client, project, session_fac
 
     gh = FakeGitHub()
     gh.add_pr(number=3, merge_commit_sha="old3")
-    monkeypatch.setattr(projects_mod, "GitHubClient", lambda token: gh)
+    monkeypatch.setattr(projects_mod, "Forge", lambda settings: gh)
     rel = await deployed_release(session_factory)
     assert (await client.post("/api/projects/shop/preview", json={"release_id": str(rel.id)})).status_code == 200
     assert gh.tags == {"v2026-12-01-1": ("acme/shop", "old3")} and gh.branches["preview"][1] == "old3"
@@ -297,7 +299,7 @@ async def test_an_old_release_is_tagged_when_opened(client, project, session_fac
 async def test_versions_open_only_where_the_cluster_deploys(client, project, session_factory, monkeypatch):
     import autodev.api.routes.projects as projects_mod
 
-    monkeypatch.setattr(projects_mod, "GitHubClient", lambda token: FakeGitHub())
+    monkeypatch.setattr(projects_mod, "Forge", lambda settings: FakeGitHub())
     rel = await deployed_release(session_factory, sha="abc123")
     assert (await client.get("/api/projects/shop")).json()["preview_url"] is None
     assert (await client.post("/api/projects/shop/preview", json={"release_id": str(rel.id)})).status_code == 409

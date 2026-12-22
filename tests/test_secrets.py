@@ -65,13 +65,12 @@ def test_render_parse_roundtrip() -> None:
     assert secrets.parse("") == {"stage": {}, "prod": {}, "preview": {}}
 
 
-class FakeFilesGitHub:
-    """GitHub contents API over an in-memory {(branch, path): content}."""
+class FakeFiles:
+    """A repository's files over an in-memory {(branch, path): content}."""
 
     def __init__(self, files: dict[tuple[str, str], str] | None = None) -> None:
         self.files = dict(files or {})
         self.commits: list[tuple[str, str]] = []
-        self.dispatched: list[str] = []
 
     async def __aenter__(self):
         return self
@@ -88,9 +87,6 @@ class FakeFilesGitHub:
         self.files[(branch, path)] = content
         self.commits.append((branch, message))
         return "c1"
-
-    async def dispatch_workflow(self, workflow, ref, repo=None):
-        self.dispatched.append(ref)
 
 
 @pytest.fixture
@@ -130,14 +126,13 @@ def _project() -> Project:
 
 
 async def test_update_commits_the_same_file_to_both_branches(deployed) -> None:
-    gh = FakeFilesGitHub()
+    gh = FakeFiles()
     names = await secrets.update(gh, _project(), "prod", "STRIPE_KEY", "sk_live_1", deployed)
     assert names == {"stage": [], "prod": ["STRIPE_KEY"]}
     assert gh.files[("stage", secrets.PATH)] == gh.files[("main", secrets.PATH)]
     sealed = secrets.parse(gh.files[("main", secrets.PATH)])["prod"]["STRIPE_KEY"]
     assert _unseal(sealed, "p-notes-prod/app-secrets") == "sk_live_1"
     assert [b for b, _ in gh.commits] == ["stage", "main"]
-    assert gh.dispatched == ["stage", "main"]  # the image rebuild rolls the secret out
 
     # A branch that already has this content is not committed to again.
     gh.files[("main", secrets.PATH)] = secrets.render({"stage": {"X": "1"}, "prod": {}})
@@ -152,7 +147,7 @@ async def test_update_commits_the_same_file_to_both_branches(deployed) -> None:
 
 
 async def test_stage_secrets_are_sealed_for_opened_versions_too(deployed) -> None:
-    gh = FakeFilesGitHub()
+    gh = FakeFiles()
     await secrets.update(gh, _project(), "stage", "API_KEY", "k1", deployed)
     sealed = secrets.parse(gh.files[("stage", secrets.PATH)])
     assert _unseal(sealed["stage"]["API_KEY"], "p-notes-stage/app-secrets") == "k1"
@@ -167,14 +162,14 @@ async def test_stage_secrets_are_sealed_for_opened_versions_too(deployed) -> Non
 )
 async def test_update_rejects_bad_names(deployed, env, name) -> None:
     with pytest.raises(secrets.SecretError):
-        await secrets.update(FakeFilesGitHub(), _project(), env, name, "v", deployed)
+        await secrets.update(FakeFiles(), _project(), env, name, "v", deployed)
 
 
 async def test_secrets_endpoints(client, deployed, monkeypatch) -> None:
     import autodev.api.routes.projects as projects_mod
 
-    gh = FakeFilesGitHub()
-    monkeypatch.setattr(projects_mod, "GitHubClient", lambda token: gh)
+    gh = FakeFiles()
+    monkeypatch.setattr(projects_mod, "Forge", lambda settings: gh)
 
     plain = {"id": "blog", "name": "Blog", "repos": [{"name": "someone/blog"}]}
     assert (await client.post("/api/projects/", json=plain)).status_code == 201
@@ -182,7 +177,8 @@ async def test_secrets_endpoints(client, deployed, monkeypatch) -> None:
     r = await client.put("/api/projects/blog/secrets/stage/A", json={"value": "1"})
     assert r.status_code == 409
 
-    body = {"id": "notes", "name": "Notes", "repos": [{"name": "Apps-Org/notes"}]}
+    url = "https://notes.stage.example.com"
+    body = {"id": "notes", "name": "Notes", "repos": [{"name": "Apps-Org/notes"}], "stage_url": url}
     assert (await client.post("/api/projects/", json=body)).status_code == 201
     r = await client.put("/api/projects/notes/secrets/stage/OPENAI_KEY", json={"value": "sk-1"})
     assert r.status_code == 200, r.text
