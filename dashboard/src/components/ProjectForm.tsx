@@ -51,7 +51,7 @@ export function ProjectForm({
   onSubmit: (p: ProjectInput, newRepo?: NewRepo) => Promise<void>
 }) {
   const [p, setP] = useState<ProjectInput>(initial)
-  // A new project can start from an empty repo that the API creates on GitHub.
+  // A new project can start from an empty repo that the API creates on GitLab.
   const [newRepo, setNewRepo] = useState<NewRepo | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -97,7 +97,7 @@ export function ProjectForm({
         label="Репозиторий"
         hint={
           newRepo
-            ? 'Создадим на GitHub с ветками stage и прода. Можно оставить пустым или дать только имя — тогда в общей организации проектов, где stage и прод разворачиваются сами. Или owner/repo.'
+            ? 'Создадим на GitLab в группе проектов, с ветками stage и прода: они разворачиваются сами. Можно оставить пустым или дать только имя.'
             : 'Один на проект — несколько приложений держите в монорепо.'
         }
       >

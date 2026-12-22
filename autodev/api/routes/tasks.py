@@ -112,7 +112,7 @@ class TaskResponse(BaseModel):
     acceptance: dict | None
     scout: dict | None  # the scout's finding: {kind, evidence, rejected: the owner's reason}
     qa: dict | None  # {"ok": bool, "problems": [...], "skipped": str | None} after stage QA
-    # The task's code with its follow-ups as one GitHub compare: {"url", "tasks"}, or {"error"}
+    # The task's code with its follow-ups as one compare link: {"url", "tasks"}, or {"error"}
     # when a follow-up doesn't replay; None while there's a single PR.
     full_diff: dict | None
     # The owner checks a main task as a whole: a follow-up/part has no plan of its

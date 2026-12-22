@@ -671,40 +671,12 @@ async def test_no_stage_url_skips_qa(session_factory, stub_qa) -> None:
     assert "qa" not in (await reload(session_factory, t.id)).metadata_
 
 
-async def test_image_build_started_for_deployed_repos(session_factory, project, no_notifications) -> None:
-    # Repos in the projects org get their image built by AutoDev after each merge
-    # (push events don't reliably start workflows there).
-    settings = {"AUTODEV_PROJECTS_ORG": "ACME", "AUTODEV_APPS_DOMAIN": "example.com"}
-    gh = FakeGitHub()
-    gh.add_pr(number=1, head_sha="h1")
-    gh.check_runs["h1"] = [run("test")]
-    t = await make_task(session_factory)
-    await Delivery(ctx(session_factory, **settings)).check_pr(gh, t)
-    assert gh.dispatched == [("acme/shop", "image.yml", "stage")]
-
-    gh.add_pr(number=7, head_sha="r1")
-    gh.check_runs["r1"] = [run("test")]
-    rel = Release(project_id="shop", version="v1", tasks=[], release_prs=[{"repo": "acme/shop", "pr_number": 7}])
-    async with session_factory() as s:
-        s.add(rel)
-        await s.commit()
-    await advance_release(ctx(session_factory, **settings), gh, rel.id)
-    assert gh.dispatched[-1] == ("acme/shop", "image.yml", "main")
-
-    other = FakeGitHub()  # outside the org: nothing to build
-    other.add_pr(number=1, head_sha="h1")
-    other.check_runs["h1"] = [run("test")]
-    await Delivery(ctx(session_factory, AUTODEV_PROJECTS_ORG="other", AUTODEV_APPS_DOMAIN="x")).check_pr(
-        other, await make_task(session_factory)
-    )
-    assert not hasattr(other, "dispatched")
-
-
 async def test_broken_stage_deploy_becomes_a_fix_task(session_factory, project, monkeypatch, no_notifications) -> None:
     settings = {"AUTODEV_PROJECTS_ORG": "acme", "AUTODEV_APPS_DOMAIN": "example.com"}
     async with session_factory() as s:
         p = await s.get(type(project), "shop")
         p.repos = [{"name": "acme/shop", "version_url": "https://shop.stage.example.com/version"}]
+        p.stage_url = "https://shop.stage.example.com"
         await s.commit()
     monkeypatch.setattr(Delivery, "_deployed_sha", AsyncMock(return_value="old0"))
     failure = delivery_mod.cluster.DeployFailure(sha="m1", text="Миграции упали. Лог:\nboom")
@@ -743,6 +715,7 @@ async def test_failed_deploy_fix_does_not_spawn_another(
     async with session_factory() as s:
         p = await s.get(type(project), "shop")
         p.repos = [{"name": "acme/shop", "version_url": "https://shop.stage.example.com/version"}]
+        p.stage_url = "https://shop.stage.example.com"
         await s.commit()
     monkeypatch.setattr(Delivery, "_deployed_sha", AsyncMock(return_value=None))
     failure = delivery_mod.cluster.DeployFailure(sha="m1", text="still broken")
@@ -760,29 +733,29 @@ async def test_failed_image_build_becomes_a_fix_task(session_factory, project, m
     async with session_factory() as s:
         p = await s.get(type(project), "shop")
         p.repos = [{"name": "acme/shop", "version_url": "https://shop.stage.example.com/version"}]
+        p.stage_url = "https://shop.stage.example.com"
         await s.commit()
     monkeypatch.setattr(Delivery, "_deployed_sha", AsyncMock(return_value=None))
     monkeypatch.setattr(delivery_mod.cluster, "diagnose", AsyncMock(return_value=None))
     gh = FakeGitHub()
     gh.workflow_runs = [
-        {"path": ".github/workflows/image.yml", "conclusion": "success", "head_sha": "old", "created_at": "1"},
+        {"conclusion": "success", "head_sha": "old", "created_at": "1"},
         {
-            "path": ".github/workflows/image.yml",
             "conclusion": "failure",
             "head_sha": "m1",
             "created_at": "2",
-            "html_url": "https://github.com/acme/shop/actions/runs/9",
-            "id": 9,
+            "html_url": "https://gitlab.com/acme/shop/-/pipelines/9",
         },
-        {"path": ".github/workflows/ci.yml", "conclusion": "success", "head_sha": "m1", "created_at": "3"},
     ]
+    job = {**run("build-image", conclusion="failure"), "html_url": "https://gitlab.com/acme/shop/-/jobs/91"}
+    gh.check_runs["m1"] = [job]
     t = await make_task(session_factory, status=TaskStatus.DEPLOYING, merge_sha="m1")
     await Delivery(ctx(session_factory, **settings)).check_deploy(gh, t)
     async with session_factory() as s:
         from sqlalchemy import select
 
         fix = (await s.execute(select(Task).where(Task.created_by == "deploy"))).scalar_one()
-    assert "actions/runs/9" in fix.description and "gh run view 9 --log-failed" in fix.description
+    assert "pipelines/9" in fix.description and "glab ci trace 91 -R acme/shop" in fix.description
 
 
 async def test_with_the_pm_on_it_accepts_before_the_owner_is_called(session_factory, project, no_notifications):

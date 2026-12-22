@@ -61,10 +61,10 @@ async def _drop_failed_findings(ctx: WorkerContext, project_id: str) -> None:
 
 
 async def _release(ctx: WorkerContext, project_id: str) -> None:
-    async with ctx.session_factory() as session, ctx.github() as gh:
+    async with ctx.session_factory() as session, ctx.forge() as forge:
         project = await session.get(Project, project_id, with_for_update=True)
         try:
-            release = await start_release(session, gh, project, by=autopilot.AUTHOR)
+            release = await start_release(session, forge, project, by=autopilot.AUTHOR)
         except httpx.HTTPError as exc:
             logger.warning("autopilot: release of %s: GitHub error %s, next time", project_id, exc)
             return

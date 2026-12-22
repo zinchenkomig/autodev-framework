@@ -7,6 +7,7 @@ import shutil
 from pathlib import Path
 
 from autodev.core import shell
+from autodev.integrations import forge
 
 # Build/test junk that must never end up in an agent's commit, even if the
 # repo's .gitignore forgets it.
@@ -35,7 +36,7 @@ async def clone_stage(project, path: Path, env: dict[str, str], repo: str | None
     """A fresh clone of the project's stage branch at *path*, for an agent that reads what is on stage."""
     shutil.rmtree(path, ignore_errors=True)
     path.parent.mkdir(parents=True, exist_ok=True)
-    url = f"https://github.com/{repo or project.repo()['name']}.git"
+    url = forge.clone_url(repo or project.repo()["name"])
     await shell.run(
         "git", "clone", "-q", "--filter=blob:none", "-b", project.base_branch, url, str(path), env=env, timeout=600
     )  # fmt: skip
@@ -52,7 +53,7 @@ class Workspace:
         self.path = str(Path(root) / "tasks" / task_id)
         self.repo = repo
         self.env = env
-        self.url = f"https://github.com/{repo}.git"
+        self.url = forge.clone_url(repo)
 
     async def git(self, *args: str, check: bool = True, timeout: float = 120) -> str:
         return await shell.run("git", *args, cwd=self.path, env=self.env, check=check, timeout=timeout)

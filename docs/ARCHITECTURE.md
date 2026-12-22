@@ -26,7 +26,7 @@
 │  full diff       ── one compare link per task + follow-ups │
 │  chat-1..N       ── answer the owner in chats (read-only)  │
 └────────────────────────────────────────────────────────────┘
-             │ GitHub REST (polling)       │ Claude Agent SDK
+             │ GitLab / GitHub (polling)   │ Claude Agent SDK
 ```
 
 ## Code map
@@ -69,11 +69,13 @@
 | `autodev/worker/scout.py` | the scout's pass over a project |
 | `autodev/worker/autopilot.py` | the autopilot's turn in the scout loop: start the release of a ready batch |
 | `autodev/worker/planner.py` | rebuild a main task's test plan from the task, its follow-ups and stage |
-| `autodev/worker/changelog.py` | a release's changelog: its big changes, for the versions list, Telegram and the GitHub release |
-| `autodev/worker/full_diff.py` | one GitHub compare for a task with its follow-ups |
+| `autodev/worker/changelog.py` | a release's changelog: its big changes, for the versions list, Telegram and the release of the tag |
+| `autodev/worker/full_diff.py` | one compare link for a task with its follow-ups |
 | `autodev/worker/chat.py` | chat slots: one read-only Claude turn per owner message |
 | `autodev/worker/store.py` | DB helpers of the loops: log, transitions, metadata, screenshots |
 | **Outside** | |
+| `autodev/integrations/forge.py` | where a repo lives: GitLab for the projects group (`AUTODEV_PROJECTS_ORG`), GitHub for the rest; sends each call there |
+| `autodev/integrations/gitlab.py` | GitLab REST client; answers in the GitHub client's shape (merge request = PR, job = check run, pipeline = workflow run) |
 | `autodev/integrations/github.py` | GitHub REST client |
 | `autodev/integrations/telegram_bot.py` | the owner's bot: notifications, a task per message, `/tasks`, `/stage`, `/release` |
 | `autodev/api/routes/` | REST API (`projects`, `tasks`, `releases`, `chats`, `agents`, …) |
@@ -115,7 +117,7 @@
      returns findings. They go to the developer's session (resumed); then the reviewer looks again, up
      to `AUTODEV_REVIEW_ROUNDS` (2) times. A failed review or fix session doesn't stop the round
    - leftovers are committed; then push and open a PR to the base branch. The summary becomes the PR body.
-     While GitHub answers with errors, opening the PR is tried again for about 8 minutes
+     While the repo's host answers with errors, opening the PR is tried again for about 8 minutes
    - a follow-up that changed only the main task's test plan has nothing to merge: it goes straight to
      `deploying`, and delivery hands its plan over as for any other
 4. **CI**: the delivery loop polls check runs on the PR head.
@@ -124,14 +126,14 @@
    - merge conflict → `kind: "conflict"`. The worker merges the base branch first and Claude
      resolves only if conflicts remain.
    - green checks, but both the PR and, since it branched off, the base branch bring migrations → the base
-     branch is merged into the PR and its checks run again: two migrations may claim the same place.
+     branch is brought into the PR (GitLab: a rebase) and its checks run again: two migrations may claim the same place.
    - green checks, or no checks after a grace period → squash-merge.
    - jobs GitHub refused to start (an unpaid bill, the spending limit) look like red checks but aren't:
      the task waits, the owner is told once, and the jobs are started again every 10 minutes
      (`worker/actions_outage.py`). The same goes for stage deploys and releases.
    - a fix round that pushed no new commit (the agent found no fault: a runner died, a flaky test)
      gets the failed jobs run once more instead of another round on the same red run; the developer's
-     pushed commit (`pushed_sha`) is what's judged, not a PR head GitHub hasn't updated yet.
+     pushed commit (`pushed_sha`) is what's judged, not a PR head its host hasn't updated yet.
    - a check that ended `cancelled` (its job ran into the time limit, the runner was lost) gave no verdict
      and is not green: its jobs run once more, and if they stop again it is a red check to fix. The same
      holds for a release's PRs and its prod commit.
@@ -286,10 +288,10 @@ Every deployed release (the owner's or the autopilot's) is tagged `v<version>` w
 merge commit (`autodev/versions.py`; `Release.tag`, `Release.sha`). On the project page «Версии» lists them.
 Each release gets a changelog (`worker/changelog.py`, `Release.changelog`): a PM session without tools turns the
 titles and summaries of its tasks into 3-7 big changes. It starts with the release, which waits for it up to
-`CHANGELOG_WAIT` (10 min) so the owner's message carries it, and becomes the GitHub release of the tag. Releases
+`CHANGELOG_WAIT` (10 min) so the owner's message carries it, and becomes the release of the tag. Releases
 from before it get one, newest first.
 «Открыть» (`POST /api/projects/{id}/preview {"release_id"}`) force-moves the branch `preview` of the project's
-repo to that commit (a release from before tags is tagged then) and starts its image build; `Project.preview`
+repo to that commit (a release from before tags is tagged then); its pipeline builds the image; `Project.preview`
 = `{version, sha, at}`. Only for repos the cluster deploys (`scaffold.deployed`): hetzner-gitops runs branch
 `preview` at `https://<repo>-preview.stage.<AUTODEV_APPS_DOMAIN>` with a fresh database, from `deploy/values.yaml`,
 `values-stage.yaml`, `values-preview.yaml` and `secretEnv.preview`. Stage and prod don't change. Setting a stage
@@ -307,7 +309,7 @@ form (`new_repo.game`) creates the repo as «Создать с нуля» does a
 - `balance.json` with every tunable number, the rules apart from drawing (`scripts/game.gd`), GUT tests of them;
 - `?autoplay`: the game plays itself, for checks and screenshots;
 - `Dockerfile`: tests, then the Web export, served by nginx under the deploy contract (`PORT`, `/healthz`,
-  `/version`); the pull-request CI is that same build;
+  `/version`); the merge request's CI is that same build;
 - `.godot-version` and `godot.sh`: the pinned Godot, downloaded on first use into `~/.cache/godot-pinned` — the
   worker needs nothing installed, and the agent, CI and the image build with one version;
 - `USE_CASES.md` as play scenarios, `CLAUDE.md` with the conventions.

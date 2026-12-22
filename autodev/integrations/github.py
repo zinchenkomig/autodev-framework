@@ -1,8 +1,7 @@
-"""GitHub REST client: what the worker and the API need — pull requests, branches, checks, workflow runs, repos."""
+"""GitHub REST client: what the worker and the API need — pull requests, tags, checks, workflow runs."""
 
 from __future__ import annotations
 
-import base64
 import logging
 
 import httpx
@@ -127,24 +126,6 @@ class GitHubClient:
     # Git refs / branches
     # ------------------------------------------------------------------
 
-    async def get_branch_sha(self, branch: str, repo: str | None = None) -> str:
-        """Return the HEAD commit SHA of *branch*.
-
-        Args:
-            branch: Branch name (e.g. ``"main"``, ``"develop"``).
-            repo: ``owner/name``. Falls back to *default_repo*.
-
-        Returns:
-            40-character commit SHA string.
-        """
-        resolved = self._resolve_repo(repo)
-        response = await self._client.get(
-            f"/repos/{resolved}/git/ref/heads/{branch}",
-        )
-        response.raise_for_status()
-        data = response.json()
-        return data["object"]["sha"]
-
     async def create_ref(
         self,
         ref: str,
@@ -186,89 +167,6 @@ class GitHubClient:
         if response.status_code == 422 and "already_exists" in response.text:
             return
         response.raise_for_status()
-
-    async def force_branch(self, branch: str, sha: str, repo: str | None = None) -> None:
-        """Point *branch* at *sha*, creating it if needed and dropping whatever it pointed at."""
-        resolved = self._resolve_repo(repo)
-        response = await self._client.patch(
-            f"/repos/{resolved}/git/refs/heads/{branch}", json={"sha": sha, "force": True}
-        )
-        if response.status_code == 422 and "does not exist" in response.text:
-            await self.create_ref(f"refs/heads/{branch}", sha, repo)
-            return
-        response.raise_for_status()
-
-    # ------------------------------------------------------------------
-    # Repositories
-    # ------------------------------------------------------------------
-
-    async def create_repo(self, full_name: str, *, private: bool = True, description: str = "") -> dict:
-        """Create ``owner/name`` with an initial commit on its default branch.
-
-        *owner* is the token's own account or an organization the token can create repos in.
-        """
-        owner, name = full_name.split("/", 1)
-        me = await self._client.get("/user")
-        me.raise_for_status()
-        path = "/user/repos" if me.json()["login"].lower() == owner.lower() else f"/orgs/{owner}/repos"
-        payload = {"name": name, "private": private, "description": description, "auto_init": True}
-        response = await self._client.post(path, json=payload)
-        response.raise_for_status()
-        return response.json()
-
-    async def get_file(self, path: str, ref: str, repo: str | None = None) -> tuple[str, str] | None:
-        """``(content, blob sha)`` of *path* at *ref*, or None if there is no such file."""
-        resolved = self._resolve_repo(repo)
-        response = await self._client.get(f"/repos/{resolved}/contents/{path}", params={"ref": ref})
-        if response.status_code == 404:
-            return None
-        response.raise_for_status()
-        data = response.json()
-        return base64.b64decode(data["content"]).decode(), data["sha"]
-
-    async def put_file(
-        self, path: str, content: str, message: str, branch: str, repo: str | None = None, sha: str | None = None
-    ) -> str:
-        """Create *path* on *branch* (or update it: *sha* of the blob it replaces) in one commit.
-
-        Returns the commit SHA.
-        """
-        resolved = self._resolve_repo(repo)
-        payload = {"message": message, "content": base64.b64encode(content.encode()).decode(), "branch": branch}
-        if sha:
-            payload["sha"] = sha
-        response = await self._client.put(f"/repos/{resolved}/contents/{path}", json=payload)
-        response.raise_for_status()
-        return response.json()["commit"]["sha"]
-
-    async def commit_files(
-        self, files: dict[str, tuple[str, bool]], message: str, branch: str, repo: str | None = None
-    ) -> str:
-        """Add or replace *files* (path -> (text, executable)) on *branch* in one commit.
-
-        Returns the commit SHA.
-        """
-        resolved = self._resolve_repo(repo)
-        parent = await self.get_branch_sha(branch, resolved)
-        commit = await self._client.get(f"/repos/{resolved}/git/commits/{parent}")
-        commit.raise_for_status()
-        entries = [
-            {"path": path, "mode": "100755" if executable else "100644", "type": "blob", "content": text}
-            for path, (text, executable) in files.items()
-        ]
-        tree = await self._client.post(
-            f"/repos/{resolved}/git/trees", json={"base_tree": commit.json()["tree"]["sha"], "tree": entries}
-        )
-        tree.raise_for_status()
-        created = await self._client.post(
-            f"/repos/{resolved}/git/commits",
-            json={"message": message, "tree": tree.json()["sha"], "parents": [parent]},
-        )
-        created.raise_for_status()
-        sha = created.json()["sha"]
-        moved = await self._client.patch(f"/repos/{resolved}/git/refs/heads/{branch}", json={"sha": sha})
-        moved.raise_for_status()
-        return sha
 
     # ------------------------------------------------------------------
     # CI / Check Runs
@@ -326,14 +224,6 @@ class GitHubClient:
         """True if commit *sha* is part of *ref*'s history."""
         status = (await self.compare(sha, ref, repo)).get("status")
         return status in ("ahead", "identical")
-
-    async def dispatch_workflow(self, workflow: str, ref: str, repo: str | None = None) -> None:
-        """Start *workflow* (file name or id) on *ref*; it needs a ``workflow_dispatch`` trigger."""
-        resolved = self._resolve_repo(repo)
-        response = await self._client.post(
-            f"/repos/{resolved}/actions/workflows/{workflow}/dispatches", json={"ref": ref}
-        )
-        response.raise_for_status()
 
     async def list_workflow_runs(
         self,

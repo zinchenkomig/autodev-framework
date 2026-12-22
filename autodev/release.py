@@ -13,14 +13,14 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autodev.core.models import Project, Release, ReleaseStatus, Task, TaskStatus
-from autodev.integrations.github import GitHubClient
+from autodev.integrations.forge import Forge
 
 
 class ReleaseError(Exception):
     pass
 
 
-async def start_release(session: AsyncSession, gh: GitHubClient, project: Project, by: str = "dashboard") -> Release:
+async def start_release(session: AsyncSession, forge: Forge, project: Project, by: str = "dashboard") -> Release:
     active = await session.scalar(
         select(Release).where(Release.project_id == project.id, Release.status == ReleaseStatus.PENDING)
     )
@@ -47,16 +47,18 @@ async def start_release(session: AsyncSession, gh: GitHubClient, project: Projec
     notes = "\n".join(f"- #{t.ticket_number} {t.title}" for t in tasks) or "- maintenance"
 
     name = project.repo()["name"]
-    diff = await gh.compare(project.prod_branch, project.base_branch, repo=name)
+    diff = await forge.compare(project.prod_branch, project.base_branch, repo=name)
     if not diff.get("ahead_by"):
         raise ReleaseError(f"{project.base_branch} has nothing new compared to {project.prod_branch}")
     title = f"Release {version}: {project.base_branch} → {project.prod_branch}"
     try:
-        pr = await gh.create_pr(title=title, head=project.base_branch, base=project.prod_branch, body=notes, repo=name)
+        pr = await forge.create_pr(
+            title=title, head=project.base_branch, base=project.prod_branch, body=notes, repo=name
+        )
     except httpx.HTTPStatusError as exc:
-        if exc.response.status_code != 422:
+        if exc.response.status_code not in (409, 422):
             raise
-        pr = await gh.find_open_pr(project.base_branch, project.prod_branch, name)
+        pr = await forge.find_open_pr(project.base_branch, project.prod_branch, name)
         if pr is None:
             raise ReleaseError(f"{name}: cannot open release PR: {exc.response.text[:300]}") from exc
     prs = [{"repo": name, "pr_number": pr["number"], "pr_url": pr["html_url"], "merged": False}]

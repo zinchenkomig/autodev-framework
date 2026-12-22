@@ -8,7 +8,7 @@ import httpx
 
 
 class FakeGitHub:
-    """In-memory stand-in for GitHubClient (only what the worker uses)."""
+    """In-memory stand-in for the forge (only what the worker uses)."""
 
     def __init__(self) -> None:
         self.prs: dict[int, dict] = {}
@@ -82,9 +82,6 @@ class FakeGitHub:
 
     async def force_branch(self, branch, sha, repo=None):
         self.branches = {**getattr(self, "branches", {}), branch: (repo, sha)}
-
-    async def dispatch_workflow(self, workflow, ref, repo=None):
-        self.dispatched = [*getattr(self, "dispatched", []), (repo, workflow, ref)]
 
     async def compare(self, base, head, repo=None):
         files = [{"filename": f} for f in self.files.get((base, head), [])]

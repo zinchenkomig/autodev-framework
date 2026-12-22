@@ -336,7 +336,7 @@ class TelegramBot:
         from autodev.api.database import SessionLocal
         from autodev.core.config import get_settings
         from autodev.core.models import Project
-        from autodev.integrations.github import GitHubClient
+        from autodev.integrations.forge import Forge
         from autodev.release import ReleaseError, start_release
 
         async with SessionLocal() as session:
@@ -345,8 +345,8 @@ class TelegramBot:
                 await self.answer_callback_query(callback_id, "Проект не найден")
                 return
             try:
-                async with GitHubClient(token=get_settings().github_token) as gh:
-                    release = await start_release(session, gh, project, by="telegram")
+                async with Forge(get_settings()) as forge:
+                    release = await start_release(session, forge, project, by="telegram")
             except (ReleaseError, httpx.HTTPError) as exc:
                 await self.answer_callback_query(callback_id, "Не получилось")
                 await self.edit_message_text(chat_id, message_id, f"⚠️ {_esc(str(exc)[:500])}")

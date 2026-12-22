@@ -49,7 +49,7 @@ export interface Task {
   principle: { text: string; state: 'proposed' | 'remembered' | 'declined' } | null // a rule the PM read in the owner's correction
   scout: ScoutFinding | null // the scout found this one
   qa: { ok: boolean; problems: string[]; skipped: string | null } | null
-  // The task's code with its follow-ups as one GitHub compare; error when a follow-up doesn't replay
+  // The task's code with its follow-ups as one compare link; error when a follow-up doesn't replay
   full_diff: { url?: string; tasks?: number; error?: string } | null
   test_plan: string[]
   plan_checked: number[]
@@ -156,7 +156,7 @@ export interface Project {
 
 export type ProjectInput = Omit<Project, 'task_counts' | 'scout_run' | 'stage_load' | 'autopilot' | 'preview' | 'preview_url' | 'storyboard'>
 
-/** Create the repo on GitHub; a brief becomes the project's first task. */
+/** Create the repo on GitLab; a brief becomes the project's first task. */
 export interface NewRepo {
   private: boolean
   brief: string

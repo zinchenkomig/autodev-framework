@@ -1,6 +1,6 @@
 """Delivery: PR checks → merge into stage → wait for stage → on_stage.
 
-Polls GitHub (no inbound webhooks needed). Each step is idempotent, so a
+Polls GitHub and GitLab (no inbound webhooks needed). Each step is idempotent, so a
 restart simply resumes from the current task status.
 """
 
@@ -16,7 +16,7 @@ from sqlalchemy import String, cast, select
 
 from autodev import autopilot, notify, pm, review, scaffold, scout, versions
 from autodev.core.models import OPEN_STATUSES, Project, Release, ReleaseStatus, Task, TaskArtifact, TaskStatus
-from autodev.integrations.github import GitHubClient
+from autodev.integrations.forge import Forge, log_command
 from autodev.worker import acceptor, changelog, cluster, full_diff, qa
 from autodev.worker.context import WorkerContext
 
@@ -71,11 +71,11 @@ def summarize_checks(runs: list[dict]) -> tuple[str, list[dict]]:
     return "passed", []
 
 
-async def migrations_clash(gh: GitHubClient, repo: str, base: str, head: str) -> bool:
+async def migrations_clash(forge: Forge, repo: str, base: str, head: str) -> bool:
     """Both *head* and, since they split, *base* bring migrations: each is fine alone, but together they may
     share a number or a parent, and then no later deploy of stage works. Only checks on both can tell."""
     for ours, theirs in ((base, head), (head, base)):
-        files = (await gh.compare(ours, theirs, repo=repo)).get("files") or []
+        files = (await forge.compare(ours, theirs, repo=repo)).get("files") or []
         if not any(_MIGRATION.search(f["filename"]) for f in files):
             return False
     return True
@@ -89,11 +89,18 @@ def _conclusion(check: dict) -> str:
 
 
 def _describe_checks(failed: list[dict]) -> str:
-    return "\n".join(
-        f"- {r.get('name')}: {_conclusion(r)} — {r.get('html_url') or r.get('details_url') or ''}"
-        + (f"\n  {(r.get('output') or {}).get('summary', '')[:500]}" if (r.get("output") or {}).get("summary") else "")
-        for r in failed
-    )
+    """The failed checks for the agent that fixes them: where they are and how to read their logs."""
+    lines = []
+    for check in failed:
+        line = (
+            f"- {check.get('name')}: {_conclusion(check)} — {check.get('html_url') or check.get('details_url') or ''}"
+        )
+        if command := log_command(check):
+            line += f" (log: `{command}`)"
+        if summary := (check.get("output") or {}).get("summary"):
+            line += f"\n  {summary[:500]}"
+        lines.append(line)
+    return "\n".join(lines)
 
 
 async def _fix_release(ctx: WorkerContext, project: Project, release: Release, red: str, prod: bool = False) -> Task:
@@ -156,34 +163,34 @@ class Delivery:
             releases = list(
                 (await session.execute(select(Release).where(Release.status == ReleaseStatus.PENDING))).scalars()
             )
-        async with self.ctx.github() as gh:
+        async with self.ctx.forge() as forge:
             for task in tasks:
                 try:
                     if task.status == TaskStatus.CI:
-                        await self.check_pr(gh, task)
+                        await self.check_pr(forge, task)
                     else:
-                        await self.check_deploy(gh, task)
+                        await self.check_deploy(forge, task)
                 except httpx.HTTPError as exc:
-                    logger.warning("delivery: task #%s: GitHub error %s", task.ticket_number, exc)
+                    logger.warning("delivery: task #%s: request failed: %s", task.ticket_number, exc)
                 except Exception:
                     logger.exception("delivery: task #%s", task.ticket_number)
             for release in releases:
                 try:
-                    await advance_release(self.ctx, gh, release.id)
+                    await advance_release(self.ctx, forge, release.id)
                 except Exception:
                     logger.exception("delivery: release %s", release.version)
         await self.start_held_acceptance()
 
     # -- CI → merge ---------------------------------------------------------
 
-    async def check_pr(self, gh: GitHubClient, task: Task) -> None:
+    async def check_pr(self, forge: Forge, task: Task) -> None:
         if not task.pr_number or not task.repo:
             await self.fail(task, "Task is in CI but has no PR")
             return
-        pr = await gh.get_pr(task.pr_number, repo=task.repo)
+        pr = await forge.get_pr(task.pr_number, repo=task.repo)
 
         if pr.get("merged"):
-            await self.merged(gh, task, pr.get("merge_commit_sha"), "merged outside AutoDev")
+            await self.merged(forge, task, pr.get("merge_commit_sha"), "merged outside AutoDev")
             return
         if pr.get("state") == "closed":
             await self.fail(task, f"PR {task.pr_url} was closed without merging")
@@ -199,25 +206,17 @@ class Delivery:
             await self.schedule_fix(task, "conflict", "")
             return
 
-        runs = await gh.get_check_runs(pr["head"]["sha"], repo=task.repo)
+        runs = await forge.get_check_runs(pr["head"]["sha"], repo=task.repo)
         state, failed = summarize_checks(runs)
         if state == "failed":
-            if refusal := await self.ctx.outage.reason(gh, task.repo, runs):
+            if refusal := await self.ctx.outage.reason(forge, task.repo, runs):
                 await self.wait_for_actions(task, refusal)
                 return
-            details = "\n".join(
-                f"- {r.get('name')}: {_conclusion(r)} — {r.get('html_url') or r.get('details_url') or ''}"
-                + (
-                    f"\n  {(r.get('output') or {}).get('summary', '')[:500]}"
-                    if (r.get("output") or {}).get("summary")
-                    else ""
-                )
-                for r in failed
-            )
+            details = _describe_checks(failed)
             head = pr["head"]["sha"]
             stopped = all(r.get("conclusion") in NO_VERDICT for r in failed)
             if (stopped or (task.metadata_ or {}).get(FIX_HEAD) == head) and await self.ctx.outage.second_chance(
-                gh, task.repo, failed
+                forge, task.repo, failed
             ):
                 # Checks that were only stopped may have lost their runner. Or the last round committed
                 # nothing: the agent found no fault in the code (a runner that died, a flaky test), and
@@ -242,12 +241,12 @@ class Delivery:
             return  # give CI a moment to register its checks
         if pr.get("mergeable") is None:
             return  # GitHub still computing mergeability
-        if task.project and await migrations_clash(gh, task.repo, task.project.base_branch, pr["head"]["sha"]):
-            await self.recheck_with_base(gh, task, pr["head"]["sha"])
+        if task.project and await migrations_clash(forge, task.repo, task.project.base_branch, pr["head"]["sha"]):
+            await self.recheck_with_base(forge, task, pr["head"]["sha"])
             return
 
         try:
-            result = await gh.merge_pr(
+            result = await forge.merge_pr(
                 task.pr_number,
                 merge_method="squash",
                 repo=task.repo,
@@ -263,23 +262,21 @@ class Delivery:
                 await self.store.log(task.id, f"⛔ {note}", level="warning")
             return
         await self.merged(
-            gh, task, result.get("sha"), f"merged into {task.project.base_branch if task.project else 'base'}"
+            forge, task, result.get("sha"), f"merged into {task.project.base_branch if task.project else 'base'}"
         )
 
-    async def recheck_with_base(self, gh: GitHubClient, task: Task, head: str) -> None:
+    async def recheck_with_base(self, forge: Forge, task: Task, head: str) -> None:
         """Bring the base branch into the PR and wait for its checks again; red ones become a fix round."""
-        await gh.update_branch(task.pr_number, head, repo=task.repo)
+        await forge.update_branch(task.pr_number, head, repo=task.repo)
         await self.store.log(task.id, "🔄 На stage появились новые миграции — обновил ветку, проверки идут заново")
         metadata = dict(task.metadata_ or {})
         metadata.pop(PUSHED_SHA, None)  # GitHub makes the new head, not us
         await self.store.update(task.id, status_changed_at=datetime.now(UTC), metadata_=metadata)
 
-    async def merged(self, gh: GitHubClient, task: Task, sha: str | None, reason: str) -> None:
+    async def merged(self, forge: Forge, task: Task, sha: str | None, reason: str) -> None:
         metadata = dict(task.metadata_ or {})
         metadata.pop("merge_blocked", None)
         metadata.pop("actions_refused", None)
-        if task.project and await scaffold.build_image(gh, task.repo, task.project.base_branch, self.ctx.settings):
-            await self.store.log(task.id, f"🐳 Image build started for {task.project.base_branch}")
         await self.store.transition(
             task.id,
             TaskStatus.DEPLOYING,
@@ -334,7 +331,7 @@ class Delivery:
 
     # -- merged → on stage --------------------------------------------------
 
-    async def check_deploy(self, gh: GitHubClient, task: Task) -> None:
+    async def check_deploy(self, forge: Forge, task: Task) -> None:
         project = task.project
         repo = project.repo(task.repo) if project else None
         if project is None or repo is None or not task.merge_sha:
@@ -344,22 +341,22 @@ class Delivery:
         limit = self.ctx.settings.deploy_timeout
         if repo.get("version_url"):
             deployed = await self._deployed_sha(repo["version_url"])
-            if deployed and await gh.contains_commit(deployed, task.merge_sha, repo=task.repo):
+            if deployed and await forge.contains_commit(deployed, task.merge_sha, repo=task.repo):
                 await self.on_stage(task, f"stage runs {deployed[:7]}")
                 return
-            if scaffold.deployed(task.repo, self.ctx.settings) and await self.check_cluster(gh, task, project):
+            if scaffold.deployed(project, self.ctx.settings) and await self.check_cluster(forge, task, project):
                 return
         else:
-            verdict = await self._workflows_verdict(gh, task, project.base_branch)
+            verdict = await self._workflows_verdict(forge, task, project.base_branch)
             if verdict == "deployed":
                 await self.on_stage(task, "stage workflows passed")
                 return
             if verdict == "failed":
-                checks = await gh.get_check_runs(task.merge_sha, repo=task.repo)
-                if refusal := await self.ctx.outage.reason(gh, task.repo, checks):
+                checks = await forge.get_check_runs(task.merge_sha, repo=task.repo)
+                if refusal := await self.ctx.outage.reason(forge, task.repo, checks):
                     await self.wait_for_actions(task, refusal)
                     return
-                await self.fix_forward(task, await self._failed_workflows(gh, task, project.base_branch))
+                await self.fix_forward(task, await self._failed_workflows(forge, task, project.base_branch))
                 return
             if verdict == "no-workflows":
                 await self.on_stage(task, "repo has no deploy workflows")
@@ -372,7 +369,7 @@ class Delivery:
         if _age(task.status_changed_at) > limit:
             await self.fail(task, f"Change did not reach stage within {limit // 60} min")
 
-    async def check_cluster(self, gh: GitHubClient, task: Task, project: Project) -> bool:
+    async def check_cluster(self, forge: Forge, task: Task, project: Project) -> bool:
         """Fix a broken stage deploy forward instead of waiting for the timeout. True if handled.
 
         A failed image build, migration or crash-looping app that includes this task's
@@ -383,10 +380,12 @@ class Delivery:
         if fix_id:
             fix = await self.store.get(uuid.UUID(fix_id))
             return fix is not None and fix.status in OPEN_STATUSES  # waiting for the fix, no timeout
-        failure = await self._image_build_failure(gh, task, project.base_branch) or await cluster.diagnose(task.repo)
-        if failure is None or not await gh.contains_commit(failure.sha, task.merge_sha, repo=task.repo):
+        failure = await self._image_build_failure(forge, task, project.base_branch) or await cluster.diagnose(task.repo)
+        if failure is None or not await forge.contains_commit(failure.sha, task.merge_sha, repo=task.repo):
             return False
-        if refusal := await self.ctx.outage.reason(gh, task.repo, await gh.get_check_runs(failure.sha, repo=task.repo)):
+        if refusal := await self.ctx.outage.reason(
+            forge, task.repo, await forge.get_check_runs(failure.sha, repo=task.repo)
+        ):
             await self.wait_for_actions(task, refusal)
             return True
         await self.fix_forward(task, failure)
@@ -434,28 +433,25 @@ class Delivery:
         )
         await notify.failed(task, f"Деплой на stage упал, исправление #{fix.ticket_number}:\n{failure.text[:500]}")
 
-    async def _failed_workflows(self, gh: GitHubClient, task: Task, base: str) -> cluster.DeployFailure:
-        runs = await gh.list_workflow_runs(task.repo, branch=base, event="push", per_page=50)
+    async def _failed_workflows(self, forge: Forge, task: Task, base: str) -> cluster.DeployFailure:
+        runs = await forge.list_workflow_runs(task.repo, branch=base, event="push", per_page=50)
         failed = [r for r in runs if r["head_sha"] == task.merge_sha and r.get("conclusion") in FAILED_CONCLUSIONS]
-        lines = [
-            f"- {r.get('name') or r.get('path') or 'workflow'}: {r.get('html_url')} "
-            f"(`gh run view {r.get('id')} --log-failed`)"
-            for r in failed
-        ]
         return cluster.DeployFailure(
             sha=task.merge_sha or "",
-            text=f"Stage deploy workflow failed for {(task.merge_sha or '')[:7]} in {task.repo}:\n" + "\n".join(lines),
+            text=f"Stage deploy workflow failed for {(task.merge_sha or '')[:7]} in {task.repo}:\n"
+            + _describe_checks(failed),
         )
 
-    async def _image_build_failure(self, gh: GitHubClient, task: Task, branch: str) -> cluster.DeployFailure | None:
-        runs = await gh.list_workflow_runs(task.repo, branch=branch, per_page=10)
-        builds = [r for r in runs if r.get("path", "").endswith(scaffold.IMAGE_WORKFLOW_PATH)]
-        latest = max(builds, key=lambda r: r.get("created_at") or "", default=None)
+    async def _image_build_failure(self, forge: Forge, task: Task, branch: str) -> cluster.DeployFailure | None:
+        """The branch's latest pipeline failed: it builds the image the cluster waits for."""
+        runs = await forge.list_workflow_runs(task.repo, branch=branch, event="push", per_page=10)
+        latest = max(runs, key=lambda r: r.get("created_at") or "", default=None)
         if latest is None or latest.get("conclusion") not in FAILED_CONCLUSIONS:
             return None
+        _, failed = summarize_checks(await forge.get_check_runs(latest["head_sha"], repo=task.repo))
         return cluster.DeployFailure(
             sha=latest["head_sha"],
-            text=f"Сборка образа упала: {latest.get('html_url')} (смотри `gh run view {latest.get('id')} --log-failed`).",
+            text=f"Сборка образа упала: {latest.get('html_url')}\n{_describe_checks(failed)}".strip(),
         )
 
     async def _deployed_sha(self, url: str) -> str | None:
@@ -466,9 +462,9 @@ class Delivery:
         except httpx.HTTPError:
             return None
 
-    async def _workflows_verdict(self, gh: GitHubClient, task: Task, base: str) -> str:
+    async def _workflows_verdict(self, forge: Forge, task: Task, base: str) -> str:
         """deployed / failed / running / pending / no-workflows, judged by push workflows on the base branch."""
-        runs = await gh.list_workflow_runs(task.repo, branch=base, event="push", per_page=50)
+        runs = await forge.list_workflow_runs(task.repo, branch=base, event="push", per_page=50)
         if not runs:
             return "no-workflows" if _age(task.status_changed_at) > 300 else "pending"
 
@@ -486,7 +482,7 @@ class Delivery:
             if sha == task.merge_sha:
                 continue
             if all(r.get("status") == "completed" and r.get("conclusion") in OK_CONCLUSIONS for r in group):
-                if await gh.contains_commit(sha, task.merge_sha, repo=task.repo):
+                if await forge.contains_commit(sha, task.merge_sha, repo=task.repo):
                     return "deployed"
         if any(r.get("conclusion") in FAILED_CONCLUSIONS for r in own):
             return "failed"
@@ -615,7 +611,7 @@ class Delivery:
 # -- releases ---------------------------------------------------------------
 
 
-async def _prod_verdict(ctx: WorkerContext, gh: GitHubClient, prs: list[dict]) -> tuple[bool, str | None, str | None]:
+async def _prod_verdict(ctx: WorkerContext, forge: Forge, prs: list[dict]) -> tuple[bool, str | None, str | None]:
     """Did the merged release reach prod? (on_prod, problem, red checks for a fix task).
 
     A merge alone proves nothing: the prod branch's own workflows (build, migrate, deploy) run on the
@@ -627,12 +623,12 @@ async def _prod_verdict(ctx: WorkerContext, gh: GitHubClient, prs: list[dict]) -
             continue
         merged_at = datetime.fromisoformat(entry["merged_at"]) if entry.get("merged_at") else None
         age = _age(merged_at) if merged_at else float("inf")
-        runs = await gh.get_check_runs(sha, repo=entry["repo"])
+        runs = await forge.get_check_runs(sha, repo=entry["repo"])
         state, failed = summarize_checks(runs)
         if state == "failed":
-            if await ctx.outage.reason(gh, entry["repo"], runs):
+            if await ctx.outage.reason(forge, entry["repo"], runs):
                 return False, None, None
-            if await ctx.outage.second_chance(gh, entry["repo"], failed):
+            if await ctx.outage.second_chance(forge, entry["repo"], failed):
                 return False, None, None
             names = ", ".join(r.get("name", "") for r in failed)
             return False, f"Prod deploy of {entry['repo']}@{sha[:7]} failed: {names}", _describe_checks(failed)
@@ -645,7 +641,7 @@ async def _prod_verdict(ctx: WorkerContext, gh: GitHubClient, prs: list[dict]) -
     return True, None, None
 
 
-async def advance_release(ctx: WorkerContext, gh: GitHubClient, release_id) -> None:
+async def advance_release(ctx: WorkerContext, forge: Forge, release_id) -> None:
     """Merge a pending release's stage→prod PRs once their checks pass."""
     async with ctx.session_factory() as session:
         release = await session.get(Release, release_id, with_for_update=True)
@@ -659,19 +655,19 @@ async def advance_release(ctx: WorkerContext, gh: GitHubClient, release_id) -> N
         for entry in prs:
             if entry.get("merged"):
                 continue
-            pr = await gh.get_pr(entry["pr_number"], repo=entry["repo"])
+            pr = await forge.get_pr(entry["pr_number"], repo=entry["repo"])
             if pr.get("merged"):
                 entry.update(merged=True, sha=pr.get("merge_commit_sha"))
                 continue
             if pr.get("state") == "closed":
                 problem = f"{entry['pr_url']} was closed"
                 break
-            runs = await gh.get_check_runs(pr["head"]["sha"], repo=entry["repo"])
+            runs = await forge.get_check_runs(pr["head"]["sha"], repo=entry["repo"])
             state, failed = summarize_checks(runs)
             if state == "failed":
-                if await ctx.outage.reason(gh, entry["repo"], runs):
+                if await ctx.outage.reason(forge, entry["repo"], runs):
                     continue
-                if await ctx.outage.second_chance(gh, entry["repo"], failed):
+                if await ctx.outage.second_chance(forge, entry["repo"], failed):
                     continue  # a flaky test: its next run decides
                 problem = f"Checks failed on {entry['pr_url']}: " + ", ".join(r.get("name", "") for r in failed)
                 red = _describe_checks(failed)
@@ -683,17 +679,15 @@ async def advance_release(ctx: WorkerContext, gh: GitHubClient, release_id) -> N
             try:
                 # A merge commit, not squash: squashing stage into main would make
                 # every later stage→main PR conflict.
-                merged = await gh.merge_pr(entry["pr_number"], merge_method="merge", repo=entry["repo"])
+                merged = await forge.merge_pr(entry["pr_number"], merge_method="merge", repo=entry["repo"])
                 entry.update(merged=True, sha=merged.get("sha"), merged_at=datetime.now(UTC).isoformat())
-                if project is not None:
-                    await scaffold.build_image(gh, entry["repo"], project.prod_branch, ctx.settings)
             except httpx.HTTPStatusError as exc:
                 problem = f"Merge of {entry['pr_url']} refused: {exc.response.text[:300]}"
                 break
 
         on_prod = False
         if not problem and all(p.get("merged") for p in prs):
-            on_prod, problem, red = await _prod_verdict(ctx, gh, prs)
+            on_prod, problem, red = await _prod_verdict(ctx, forge, prs)
             prod_red = red is not None
 
         release.release_prs = prs
@@ -704,8 +698,8 @@ async def advance_release(ctx: WorkerContext, gh: GitHubClient, release_id) -> N
             release.status = ReleaseStatus.DEPLOYED
             release.production_deployed_at = datetime.now(UTC)
             try:
-                await versions.tag(gh, release)
-                await changelog.publish(gh, release)
+                await versions.tag(forge, release)
+                await changelog.publish(forge, release)
             except httpx.HTTPError as exc:  # the release is out anyway; «Открыть» tags it later
                 logger.warning("release %s: tagging failed: %s", release.version, exc)
         stopped = False
